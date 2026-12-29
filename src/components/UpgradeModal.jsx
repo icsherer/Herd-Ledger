@@ -1,13 +1,16 @@
 import { useState } from "react";
 import { supabase } from "../supabase";
+import { isNativeApp } from "../lib/platform.js";
 
 const SUPABASE_FUNCTIONS_URL = "https://ugjtrdnqrlanrenhsddf.supabase.co/functions/v1";
 
 export default function UpgradeModal({ onClose }) {
   const [loading, setLoading] = useState(null); // 'monthly' | 'annual' | null
   const [error, setError] = useState(null);
+  const native = isNativeApp();
 
   async function handleUpgrade(plan) {
+    if (isNativeApp()) return;
     setLoading(plan);
     setError(null);
     try {
@@ -23,6 +26,68 @@ export default function UpgradeModal({ onClose }) {
       setError(err.message);
       setLoading(null);
     }
+  }
+
+  if (native) {
+    return (
+      <div
+        onClick={onClose}
+        style={{
+          position: "fixed", inset: 0, zIndex: 9999,
+          background: "rgba(0,0,0,0.65)",
+          display: "flex", alignItems: "center", justifyContent: "center",
+          padding: "16px",
+        }}
+      >
+        <div
+          onClick={e => e.stopPropagation()}
+          style={{
+            background: "var(--cream)",
+            borderRadius: "16px",
+            width: "100%",
+            maxWidth: "420px",
+            overflow: "hidden",
+            boxShadow: "0 24px 80px rgba(0,0,0,0.35)",
+            padding: "28px 24px",
+            textAlign: "center",
+          }}
+        >
+          <div style={{
+            fontFamily: "'Playfair Display'",
+            fontSize: "22px",
+            fontWeight: 700,
+            color: "var(--ink)",
+            marginBottom: "12px",
+          }}>
+            Animal limit reached
+          </div>
+          <p style={{
+            fontSize: "15px",
+            color: "var(--ink2)",
+            lineHeight: 1.6,
+            margin: "0 0 22px",
+          }}>
+            The free plan includes up to 20 animals.
+          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            style={{
+              padding: "11px 28px",
+              background: "var(--green)",
+              color: "#fff",
+              border: "none",
+              borderRadius: "8px",
+              fontWeight: 600,
+              fontSize: "14px",
+              cursor: "pointer",
+            }}
+          >
+            OK
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (

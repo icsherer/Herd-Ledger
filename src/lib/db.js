@@ -230,14 +230,17 @@ function buildResult({ animalsRows, tasksRows, gestRows, contactRows, expenseRow
 // ── SAVE HELPERS ──────────────────────────────────────────────────────────────
 
 async function syncRows(table, userId, rows, idField = 'id', softDelete = false) {
-  if (rows.length === 0) return;
-
-  // Chunk upserts to avoid statement timeouts on large tables
-  const CHUNK = 50;
-  for (let i = 0; i < rows.length; i += CHUNK) {
-    const chunk = rows.slice(i, i + CHUNK);
-    const { error } = await supabase.from(table).upsert(chunk, { onConflict: idField });
-    if (error) { console.error(`[DB] ${table} upsert error:`, error); return; }
+  // Empty state is a real save (user deleted the last record of this type).
+  // Skip upserts, but still delete/soft-delete DB rows that are no longer in state.
+  // Safe only because a failed load never enables persist (see loadAllData).
+  if (rows.length > 0) {
+    // Chunk upserts to avoid statement timeouts on large tables
+    const CHUNK = 50;
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      const chunk = rows.slice(i, i + CHUNK);
+      const { error } = await supabase.from(table).upsert(chunk, { onConflict: idField });
+      if (error) { console.error(`[DB] ${table} upsert error:`, error); return; }
+    }
   }
 
   // Soft-delete or hard-delete rows no longer in current state

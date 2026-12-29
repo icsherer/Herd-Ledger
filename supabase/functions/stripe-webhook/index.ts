@@ -70,6 +70,16 @@ function isLiveStatus(status: string | null | undefined): boolean {
   return status === "active" || status === "trialing";
 }
 
+/** Stripe API 2026-03-25.dahlia moved current_period_end onto subscription items. */
+function subscriptionPeriodEnd(subscription: Record<string, unknown> | null | undefined): number | null {
+  if (!subscription) return null;
+  const top = subscription["current_period_end"];
+  if (typeof top === "number") return top;
+  const items = subscription["items"] as { data?: Array<Record<string, unknown>> } | undefined;
+  const itemEnd = items?.data?.[0]?.["current_period_end"];
+  return typeof itemEnd === "number" ? itemEnd : null;
+}
+
 async function listCustomerIdsForUser(customerId: string, userId: string): Promise<string[]> {
   const ids = new Set<string>([customerId]);
   const query = encodeURIComponent(`metadata['supabase_user_id']:'${userId}'`);
@@ -119,7 +129,7 @@ async function upsertFromStripeSubscription(
   subscription: Record<string, unknown>,
 ): Promise<void> {
   const status = subscription["status"] as string;
-  const periodEnd = subscription["current_period_end"] as number | null;
+  const periodEnd = subscriptionPeriodEnd(subscription);
   const trialEnd = subscription["trial_end"] as number | null;
   await upsertSubscription({
     user_id: userId,
@@ -226,9 +236,10 @@ Deno.serve(async (req: Request) => {
           trial_ends_at: subscription?.trial_end
             ? new Date(subscription.trial_end * 1000).toISOString()
             : null,
-          current_period_end: subscription?.current_period_end
-            ? new Date(subscription.current_period_end * 1000).toISOString()
-            : null,
+          current_period_end: (() => {
+            const periodEnd = subscriptionPeriodEnd(subscription);
+            return periodEnd ? new Date(periodEnd * 1000).toISOString() : null;
+          })(),
         });
 
         console.log("checkout.session.completed — activated", userId);
@@ -240,7 +251,7 @@ Deno.serve(async (req: Request) => {
         const customerId = sub["customer"] as string;
         const subscriptionId = sub["id"] as string;
         const status = sub["status"] as string;
-        const periodEnd = sub["current_period_end"] as number | null;
+        const periodEnd = subscriptionPeriodEnd(sub);
         const trialEnd = sub["trial_end"] as number | null;
 
         const userId = await getUserIdFromCustomer(customerId);

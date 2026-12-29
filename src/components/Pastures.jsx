@@ -2,6 +2,8 @@ import { useState, useEffect, useRef } from "react";
 import { SPECIES, PASTURE_SPECIES, INTACT_MALE_TERM_BY_SPECIES } from "../lib/constants.js";
 import { getAnimalName, fmt, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, pastureNameEq, getCanonicalPastureNames, resolvePastureName, createMovementJournalEntry, dueDate, dueDateRangeFromSingleDate, feederDaysOnFeed, displaySex, isBreedingMale } from "../lib/helpers.js";
 import { Card, Btn, Input, PastureCombo, SectionTitle, Select, Textarea } from "./ui.jsx";
+import DateInputWithValidation from "./DateInputWithValidation.jsx";
+import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
 
 const FEED_TYPES = ["Hay Bale", "Round Bale", "Square Bale", "Grain", "Supplement", "Other"];
 
@@ -23,7 +25,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
 
   // Feed tracking
   const [logFeedPasture, setLogFeedPasture] = useState(null);
-  const [feedForm, setFeedForm] = useState(() => ({ feedType: FEED_TYPES[0], quantity: "1", cost: "", date: new Date().toISOString().split("T")[0], notes: "" }));
+  const [feedForm, setFeedForm] = useState(() => ({ feedType: FEED_TYPES[0], quantity: "1", cost: "", date: todayLocalISODate(), notes: "", daysLasted: "" }));
   const [editingFeedEntryId, setEditingFeedEntryId] = useState(null);
   const [deleteConfirm, setDeleteConfirm] = useState(null);
   const [detailPasture, setDetailPasture] = useState(null);
@@ -165,9 +167,18 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
     if (!Number.isFinite(qty) || qty < 1) return;
     const cost = feedForm.cost.trim() ? parseFloat(feedForm.cost) : null;
     const costNum = cost != null && !Number.isNaN(cost) ? cost : 0;
-    const date = feedForm.date || new Date().toISOString().split("T")[0];
+    const rawDate = (feedForm.date || "").trim();
+    if (rawDate && !sanitizeDate(rawDate)) return;
+    const date = sanitizeDate(rawDate) || todayLocalISODate();
     const feedType = feedForm.feedType || FEED_TYPES[0];
     const notes = (feedForm.notes || "").trim() || undefined;
+    let daysLasted;
+    if (editingFeedEntryId) {
+      const daysRaw = String(feedForm.daysLasted ?? "").trim();
+      if (daysRaw === "") daysLasted = undefined;
+      else if (!/^\d+$/.test(daysRaw)) return;
+      else daysLasted = parseInt(daysRaw, 10);
+    }
 
     if (editingFeedEntryId) {
       const existingList = (pastureFeedLogs || {})[logFeedPasture] || [];
@@ -184,6 +195,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
         cost: costNum > 0 ? costNum : undefined,
         date,
         notes,
+        daysLasted,
       };
       if (setExpenses && existing.expenseId) {
         if (costNum > 0) {
@@ -236,7 +248,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
         [logFeedPasture]: [...(prev[logFeedPasture] || []), entry],
       }));
     }
-    setFeedForm({ feedType: FEED_TYPES[0], quantity: "1", cost: "", date: new Date().toISOString().split("T")[0], notes: "" });
+    setFeedForm({ feedType: FEED_TYPES[0], quantity: "1", cost: "", date: todayLocalISODate(), notes: "", daysLasted: "" });
     setLogFeedPasture(null);
   }
 
@@ -246,8 +258,9 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
       feedType: entry.feedType || FEED_TYPES[0],
       quantity: String(entry.quantity ?? 1),
       cost: entry.cost != null && entry.cost > 0 ? String(entry.cost) : "",
-      date: entry.date || new Date().toISOString().split("T")[0],
+      date: entry.date || todayLocalISODate(),
       notes: entry.notes ?? "",
+      daysLasted: entry.daysLasted != null ? String(entry.daysLasted) : "",
     });
     setEditingFeedEntryId(entry.id);
   }
@@ -269,7 +282,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
     const log = getFeedLog(markEmptyPasture);
     const lastWithoutEmpty = log.find(e => e.emptyDate == null);
     if (!lastWithoutEmpty) return;
-    const emptyDate = markEmptyDate || new Date().toISOString().split("T")[0];
+    const emptyDate = sanitizeDate(markEmptyDate) || todayLocalISODate();
     const fromDate = new Date((lastWithoutEmpty.date || "") + "T12:00:00");
     const toDate = new Date(emptyDate + "T12:00:00");
     const daysLasted = Math.max(0, Math.floor((toDate - fromDate) / (24 * 60 * 60 * 1000)));
@@ -316,7 +329,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
   function openLogFeed(pastureName) {
     setLogFeedPasture(pastureName);
     setEditingFeedEntryId(null);
-    setFeedForm({ feedType: FEED_TYPES[0], quantity: "1", cost: "", date: new Date().toISOString().split("T")[0], notes: "" });
+    setFeedForm({ feedType: FEED_TYPES[0], quantity: "1", cost: "", date: todayLocalISODate(), notes: "", daysLasted: "" });
   }
 
   function doBulkMove() {
@@ -602,7 +615,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
       )}
 
       {logFeedPasture && (
-        <div className="hl-modal-overlay" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }} onClick={() => { setLogFeedPasture(null); setEditingFeedEntryId(null); }}>
+        <div className="hl-modal-overlay" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1100 }} onClick={() => { setLogFeedPasture(null); setEditingFeedEntryId(null); }}>
           <Card style={{ maxWidth: "480px", width: "100%", margin: "20px", padding: "24px", borderLeft: "4px solid var(--brass)" }} onClick={e => e.stopPropagation()}>
             <div style={{ fontFamily: "'Playfair Display'", fontSize: "18px", fontWeight: 600, marginBottom: "16px" }}>{editingFeedEntryId ? "Edit feed" : "Log feed"} – {logFeedPasture}</div>
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
@@ -613,7 +626,10 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
                 <Input label="Quantity" type="number" min={1} value={feedForm.quantity} onChange={e => setFeedForm(f => ({ ...f, quantity: e.target.value }))} />
                 <Input label="Cost (optional)" type="number" step="0.01" min={0} value={feedForm.cost} onChange={e => setFeedForm(f => ({ ...f, cost: e.target.value }))} placeholder="0" />
               </div>
-              <Input label="Date" type="date" value={feedForm.date} onChange={e => setFeedForm(f => ({ ...f, date: e.target.value }))} />
+              <DateInputWithValidation label="Date" value={feedForm.date} onValueChange={v => setFeedForm(f => ({ ...f, date: v }))} />
+              {editingFeedEntryId && (
+                <Input label="Days lasted" type="number" min={0} step={1} value={feedForm.daysLasted} onChange={e => setFeedForm(f => ({ ...f, daysLasted: e.target.value }))} placeholder="Optional" />
+              )}
               <Textarea label="Notes" value={feedForm.notes} onChange={e => setFeedForm(f => ({ ...f, notes: e.target.value }))} placeholder="Optional" rows={2} />
             </div>
             <div style={{ display: "flex", gap: "10px", marginTop: "18px" }}>

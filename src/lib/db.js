@@ -189,6 +189,9 @@ function buildResult({ animalsRows, tasksRows, gestRows, contactRows, expenseRow
       date: r.date, feedType: r.feed_type,
       quantity: r.quantity != null ? Number(r.quantity) : undefined,
       expenseId: r.expense_id,
+      notes: r.notes || undefined,
+      daysLasted: r.days_lasted != null ? Number(r.days_lasted) : undefined,
+      emptyDate: r.empty_date || undefined,
     });
   }
 
@@ -415,6 +418,9 @@ export async function persistPastureFeedLogs(userId, pastureFeedLogs) {
         id: l.id, user_id: userId, pasture_name: pastureName,
         cost: l.cost ?? null, date: l.date || null, feed_type: l.feedType ?? null,
         quantity: l.quantity ?? null, expense_id: l.expenseId ?? null,
+        notes: l.notes ?? null,
+        days_lasted: l.daysLasted != null && l.daysLasted !== "" ? Number(l.daysLasted) : null,
+        empty_date: l.emptyDate || null,
         updated_at: new Date().toISOString(),
       });
     }

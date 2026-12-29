@@ -26,6 +26,12 @@ function isLiveStatus(status: string | null | undefined): boolean {
   return status === "active" || status === "trialing";
 }
 
+function isScheduledToCancel(subscription: Record<string, unknown>): boolean {
+  if (subscription["cancel_at_period_end"] === true) return true;
+  const cancelAt = subscription["cancel_at"];
+  return typeof cancelAt === "number" && cancelAt > 0;
+}
+
 function planFromSubscription(subscription: Record<string, unknown> | null | undefined): string {
   const items = subscription?.["items"] as { data?: Array<Record<string, unknown>> } | undefined;
   const item = items?.data?.[0];
@@ -114,18 +120,69 @@ async function listCustomerIdsForUser(customerId: string, userId: string): Promi
   return [...ids];
 }
 
-async function findLiveSubscriptionForUser(
+async function storedSubscriptionId(userId: string): Promise<string | null> {
+  const storedRes = await fetch(
+    `${SUPABASE_URL}/rest/v1/subscriptions?user_id=eq.${userId}&select=stripe_subscription_id`,
+    {
+      headers: {
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+    },
+  );
+  if (!storedRes.ok) return null;
+  const rows = await storedRes.json();
+  return rows?.[0]?.stripe_subscription_id ?? null;
+}
+
+async function listLiveSubscriptionsForUser(
   customerId: string,
   userId: string,
-): Promise<Record<string, unknown> | null> {
+): Promise<Record<string, unknown>[]> {
+  const live: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
   for (const cid of await listCustomerIdsForUser(customerId, userId)) {
     const res = await stripeGet(`/subscriptions?customer=${encodeURIComponent(cid)}&status=all&limit=100`);
     if (!res.ok) continue;
     const json = await res.json();
-    const live = (json.data || []).find((s: { status?: string }) => isLiveStatus(s.status));
-    if (live) return live;
+    for (const sub of json.data || []) {
+      const id = typeof sub?.id === "string" ? sub.id : "";
+      if (!id || seen.has(id) || !isLiveStatus(sub.status)) continue;
+      seen.add(id);
+      live.push(sub);
+    }
   }
-  return null;
+  return live;
+}
+
+function pickPreferredLiveSubscription(
+  live: Record<string, unknown>[],
+  storedId: string | null,
+): Record<string, unknown> | null {
+  if (live.length === 0) return null;
+
+  const continuing = live.filter((sub) => !isScheduledToCancel(sub));
+  const pool = continuing.length > 0 ? continuing : live;
+
+  if (storedId) {
+    const stored = pool.find((sub) => sub["id"] === storedId);
+    if (stored) return stored;
+  }
+
+  return pool.slice().sort((a, b) => {
+    const endA = subscriptionPeriodEnd(a) ?? 0;
+    const endB = subscriptionPeriodEnd(b) ?? 0;
+    return endB - endA;
+  })[0] ?? null;
+}
+
+async function findLiveSubscriptionForUser(
+  customerId: string,
+  userId: string,
+): Promise<Record<string, unknown> | null> {
+  const live = await listLiveSubscriptionsForUser(customerId, userId);
+  const storedId = await storedSubscriptionId(userId);
+  return pickPreferredLiveSubscription(live, storedId);
 }
 
 async function retrieveSubscription(subscriptionId: string): Promise<Record<string, unknown> | null> {
@@ -222,7 +279,13 @@ async function reconcileUserAccess(userId: string, customerId: string): Promise<
   const live = await findLiveSubscriptionForUser(customerId, userId);
   if (live) {
     await upsertFromStripeSubscription(userId, customerId, live);
-    console.log("Kept live subscription", live["id"], "for", userId);
+    console.log(
+      "Kept live subscription",
+      live["id"],
+      "for",
+      userId,
+      isScheduledToCancel(live) ? "(cancel scheduled; no continuing sub)" : "(continuing)",
+    );
     return;
   }
 

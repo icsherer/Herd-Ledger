@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { SPECIES, PASTURE_SPECIES, INTACT_MALE_TERM_BY_SPECIES } from "../lib/constants.js";
-import { getAnimalName, fmt, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, pastureNameEq, getCanonicalPastureNames, resolvePastureName, createMovementJournalEntry, dueDate, dueDateRangeFromSingleDate, feederDaysOnFeed, displaySex, isBreedingMale } from "../lib/helpers.js";
+import { getAnimalName, fmt, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, pastureNameEq, getCanonicalPastureNames, resolvePastureName, createMovementJournalEntry, dueDate, dueDateRangeFromSingleDate, feederDaysOnFeed, displaySex, isBreedingMale, getLatestWeightForAnimal } from "../lib/helpers.js";
 import { Card, Btn, Input, PastureCombo, SectionTitle, Select, Textarea } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
@@ -30,7 +30,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
   const [deleteConfirm, setDeleteConfirm] = useState(null);
   const [detailPasture, setDetailPasture] = useState(null);
   const [markEmptyPasture, setMarkEmptyPasture] = useState(null);
-  const [markEmptyDate, setMarkEmptyDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [markEmptyDate, setMarkEmptyDate] = useState(() => todayLocalISODate());
   const [trueUpPasture, setTrueUpPasture] = useState(null);
   const [trueUpValue, setTrueUpValue] = useState("");
   const [deletePastureConfirm, setDeletePastureConfirm] = useState(null); // pasture name to delete
@@ -294,7 +294,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
       };
     });
     setMarkEmptyPasture(null);
-    setMarkEmptyDate(new Date().toISOString().split("T")[0]);
+    setMarkEmptyDate(todayLocalISODate());
   }
 
   function baleCountFor(pastureName) {
@@ -336,7 +336,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
     const raw = bulkMoveTo?.trim();
     if (!raw || selectedIds.length === 0) return;
     const toPasture = resolvePastureName(raw, sortedNames);
-    const dateMovedIn = new Date().toISOString().split("T")[0];
+    const dateMovedIn = todayLocalISODate();
     const notes = bulkMoveNotes?.trim() || undefined;
     const journalEntries = [];
     const nextAnimals = (animals || []).map(an => {
@@ -491,7 +491,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
                         if (setNotes && pendingMove.journalEntries?.length > 0) setNotes(prev => [...(pendingMove.journalEntries || []), ...prev]);
                         setPendingMove(null);
                       }
-                      const today = new Date().toISOString().split("T")[0];
+                      const today = todayLocalISODate();
                       const newRecords = runningWithBullPrompt.eligibleFemales.map(an => {
                         const totalDays = SPECIES[an.species]?.days || 150;
                         const minDays = SPECIES[an.species]?.minDays ?? totalDays;
@@ -535,7 +535,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
                         if (setNotes && pendingMove.journalEntries?.length > 0) setNotes(prev => [...(pendingMove.journalEntries || []), ...prev]);
                         setPendingMove(null);
                       }
-                      const today = new Date().toISOString().split("T")[0];
+                      const today = todayLocalISODate();
                       const newRecords = runningWithBullPrompt.eligibleFemales.map(an => {
                         const totalDays = SPECIES[an.species]?.days || 150;
                         const minDays = SPECIES[an.species]?.minDays ?? totalDays;
@@ -647,7 +647,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
           <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "flex-end" }}>
             <Input label="Date ran out" type="date" value={markEmptyDate} onChange={e => setMarkEmptyDate(e.target.value)} />
             <Btn size="sm" onClick={submitMarkEmpty}>Save</Btn>
-            <Btn size="sm" variant="secondary" onClick={() => { setMarkEmptyPasture(null); setMarkEmptyDate(new Date().toISOString().split("T")[0]); }}>Cancel</Btn>
+            <Btn size="sm" variant="secondary" onClick={() => { setMarkEmptyPasture(null); setMarkEmptyDate(todayLocalISODate()); }}>Cancel</Btn>
           </div>
         </Card>
       )}
@@ -754,7 +754,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
                         {[
                           { label: "🌾 Log Feed", onClick: () => openLogFeed(pastureName), disabled: false, style: {} },
                           { label: "True-up", onClick: () => openTrueUp(pastureName), disabled: false, style: {} },
-                          { label: "✓ Mark Empty", onClick: () => { setTrueUpPasture(null); setMarkEmptyPasture(pastureName); setMarkEmptyDate(new Date().toISOString().split("T")[0]); }, disabled: !feedSummary?.lastEntry || feedSummary?.lastEntry?.emptyDate != null, style: {} },
+                          { label: "✓ Mark Empty", onClick: () => { setTrueUpPasture(null); setMarkEmptyPasture(pastureName); setMarkEmptyDate(todayLocalISODate()); }, disabled: !feedSummary?.lastEntry || feedSummary?.lastEntry?.emptyDate != null, style: {} },
                           { label: "📋 Feed History", onClick: () => setDetailPasture(pastureName), disabled: false, style: {} },
                         ].map(({ label, onClick, disabled, style }) => (
                           <button key={label} type="button" onClick={onClick} disabled={disabled} style={{ fontSize: "13px", padding: "6px 12px", borderRadius: "99px", border: "1px solid var(--cream3)", background: "#fff", color: disabled ? "var(--muted)" : "var(--ink)", cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.5 : 1, fontFamily: "inherit", ...style }}>

@@ -5,9 +5,53 @@ import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
 import { Card, Btn, Input, Select, SectionTitle, Textarea, Badge } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 
+/** Recover sourceId from persisted auto-task ids: auto-${sourceId}-${timestamp}. sourceId is not a DB column. */
+function sourceIdFromTask(task) {
+  if (task?.sourceId) return task.sourceId;
+  const id = String(task?.id || "");
+  const m = /^auto-(.+)-(\d{10,})$/.exec(id);
+  return m ? m[1] : null;
+}
+
+function addLocalDays(isoDate, days) {
+  const [y, m, d] = String(isoDate).split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+
+function addLocalMonths(isoDate, months) {
+  const [y, m, d] = String(isoDate).split("-").map(Number);
+  const dt = new Date(y, m - 1 + months, 1);
+  const lastDay = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate();
+  dt.setDate(Math.min(d, lastDay));
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+
+function nextRecurringDueDate(dueDate, recurring) {
+  const dueSan = sanitizeDate(dueDate);
+  if (!dueSan) return null;
+  if (recurring === "Daily") return addLocalDays(dueSan, 1);
+  if (recurring === "Weekly") return addLocalDays(dueSan, 7);
+  if (recurring === "Monthly") return addLocalMonths(dueSan, 1);
+  return null;
+}
+
 export default function Tasks({ tasks, setTasks, animals, gestations, offspring, pastures, setTab }) {
   const [showAdd, setShowAdd] = useState(false);
+  const [editingId, setEditingId] = useState(null);
   const todayStr = todayLocalISODate();
+  const emptyForm = {
+    name: "",
+    dueDate: todayStr,
+    dueTime: "",
+    category: "General",
+    priority: "Medium",
+    animalId: "",
+    pastureName: "",
+    notes: "",
+    recurring: "One time",
+  };
   const [form, setForm] = useState({
     name: "",
     dueDate: todayStr,
@@ -22,7 +66,7 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
 
   useEffect(() => {
     if (!setTasks || !animals) return;
-    const existingSourceIds = new Set((tasks || []).filter(t => t.sourceId).map(t => t.sourceId));
+    const existingSourceIds = new Set((tasks || []).map(sourceIdFromTask).filter(Boolean));
     const toAdd = [];
     (animals || []).forEach(a => {
       (a.vaccinations || []).forEach(v => {
@@ -54,7 +98,7 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
         if (!weanSan) return;
         const d = daysUntil(weanSan);
         if (d < 0 || d > 7) return;
-        const sourceId = `weaning-${c.id || c.name || Math.random()}`;
+        const sourceId = `weaning-${c.id || c.name || "unknown"}`;
         if (existingSourceIds.has(sourceId)) return;
         toAdd.push({
           id: `auto-${sourceId}-${Date.now()}`,
@@ -106,12 +150,76 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
       notes: (form.notes || "").trim() || undefined,
       recurring: form.recurring || "One time",
     }]);
-    setForm({ name: "", dueDate: todayStr, dueTime: "", category: "General", priority: "Medium", animalId: "", pastureName: "", notes: "", recurring: "One time" });
+    setForm(emptyForm);
     setShowAdd(false);
   }
 
+  function startEdit(task) {
+    setShowAdd(false);
+    setEditingId(task.id);
+    setForm({
+      name: task.name || "",
+      dueDate: task.dueDate || todayStr,
+      dueTime: task.dueTime || "",
+      category: task.category || "General",
+      priority: task.priority || "Medium",
+      animalId: task.animalId || "",
+      pastureName: task.pastureName || "",
+      notes: task.notes || "",
+      recurring: task.recurring || "One time",
+    });
+  }
+
+  function saveEdit() {
+    const dueSan = sanitizeDate(form.dueDate);
+    if (!form.name?.trim() || !dueSan || !editingId) return;
+    setTasks(prev => (prev || []).map(t => t.id === editingId ? {
+      ...t,
+      name: form.name.trim(),
+      dueDate: dueSan,
+      dueTime: (form.dueTime || "").trim() || undefined,
+      category: form.category || "General",
+      priority: form.priority || "Medium",
+      animalId: (form.animalId || "").trim() || undefined,
+      pastureName: (form.pastureName || "").trim() || undefined,
+      recurring: form.recurring || "One time",
+    } : t));
+    setEditingId(null);
+    setForm(emptyForm);
+  }
+
+  function cancelForm() {
+    setShowAdd(false);
+    setEditingId(null);
+    setForm(emptyForm);
+  }
+
   function toggleComplete(task) {
-    setTasks(prev => prev.map(t => t.id === task.id ? { ...t, completed: !t.completed, completedAt: !t.completed ? new Date().toISOString() : undefined } : t));
+    setTasks(prev => {
+      const completing = !task.completed;
+      let next = (prev || []).map(t => t.id === task.id ? { ...t, completed: completing, completedAt: completing ? new Date().toISOString() : undefined } : t);
+      if (completing) {
+        const nextDue = nextRecurringDueDate(task.dueDate, task.recurring);
+        if (nextDue) {
+          const nextId = `recur-${task.id}-${nextDue}`;
+          if (!next.some(t => t.id === nextId)) {
+            next = [...next, {
+              id: nextId,
+              name: task.name,
+              dueDate: nextDue,
+              dueTime: task.dueTime,
+              category: task.category,
+              priority: task.priority,
+              animalId: task.animalId,
+              pastureName: task.pastureName,
+              recurring: task.recurring,
+              completed: false,
+            }];
+          }
+        }
+      }
+      return next;
+    });
   }
 
   function deleteTask(id) {
@@ -137,6 +245,7 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
             {task.pastureName && ` · ${task.pastureName}`}
           </div>
         </div>
+        <Btn size="sm" variant="ghost" onClick={() => startEdit(task)} style={{ padding: "4px 8px", minWidth: 0 }}>Edit</Btn>
         <Btn size="sm" variant="ghost" onClick={() => deleteTask(task.id)} style={{ padding: "4px 8px", minWidth: 0 }}>×</Btn>
       </div>
     );
@@ -196,13 +305,13 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
 
   return (
     <div className="hl-page hl-fade-in">
-      <SectionTitle action={<Btn onClick={() => setShowAdd(true)}>+ Add Task</Btn>}>
+      <SectionTitle action={<Btn onClick={() => { setEditingId(null); setForm(emptyForm); setShowAdd(true); }}>+ Add Task</Btn>}>
         Tasks
       </SectionTitle>
 
-      {showAdd && (
+      {(showAdd || editingId) && (
         <Card className="hl-add-form-card" style={{ padding: "24px", marginBottom: "24px", borderLeft: "4px solid var(--green3)", overflow: "hidden", boxSizing: "border-box", maxWidth: "100%" }}>
-          <div style={{ fontFamily: "'Playfair Display'", fontSize: "18px", fontWeight: 600, marginBottom: "18px" }}>Add Task</div>
+          <div style={{ fontFamily: "'Playfair Display'", fontSize: "18px", fontWeight: 600, marginBottom: "18px" }}>{editingId ? "Edit Task" : "Add Task"}</div>
           <div className="hl-form-grid-3" style={{ marginBottom: "14px" }}>
             <Input label="Task name *" value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} placeholder="e.g. Feed hay" />
             <DateInputWithValidation label="Due date *" breedingDueTwoDigitYear value={form.dueDate} onValueChange={v => setForm(p => ({ ...p, dueDate: v }))} />
@@ -227,8 +336,8 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
           </div>
           <Textarea label="Notes" value={form.notes} onChange={e => setForm(p => ({ ...p, notes: e.target.value }))} rows={2} style={{ marginBottom: "14px" }} placeholder="Optional" />
           <div className="hl-card-actions" style={{ display: "flex", gap: "10px" }}>
-            <Btn onClick={addTask}>Save Task</Btn>
-            <Btn variant="secondary" onClick={() => setShowAdd(false)}>Cancel</Btn>
+            <Btn onClick={editingId ? saveEdit : addTask}>{editingId ? "Save Changes" : "Save Task"}</Btn>
+            <Btn variant="secondary" onClick={cancelForm}>Cancel</Btn>
           </div>
         </Card>
       )}
@@ -251,6 +360,7 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
                     <div style={{ fontWeight: 500, fontSize: "14px", textDecoration: "line-through", color: "var(--muted)" }}>{t.name}</div>
                     <div style={{ fontSize: "12px", color: "var(--muted)", marginTop: "2px" }}>{t.dueDate ? fmt(t.dueDate) : ""}{animal && ` · ${getAnimalName(animal)}`}</div>
                   </div>
+                  <Btn size="sm" variant="ghost" onClick={() => startEdit(t)} style={{ padding: "4px 8px", minWidth: 0 }}>Edit</Btn>
                   <Btn size="sm" variant="ghost" onClick={() => deleteTask(t.id)} style={{ padding: "4px 8px", minWidth: 0 }}>×</Btn>
                 </div>
               );
@@ -259,7 +369,7 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
         </div>
       )}
 
-      {!showAdd && (tasks || []).length === 0 && activeGestations.length === 0 && (
+      {!showAdd && !editingId && (tasks || []).length === 0 && activeGestations.length === 0 && (
         <Card style={{ padding: "60px", textAlign: "center" }}>
           <div style={{ fontSize: "40px", marginBottom: "10px" }}>✓</div>
           <div style={{ color: "var(--muted)", fontSize: "15px" }}>No tasks yet.</div>

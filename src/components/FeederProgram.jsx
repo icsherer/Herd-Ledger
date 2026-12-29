@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { SPECIES, FEED_TYPES } from "../lib/constants.js";
 import { getAnimalName, fmt, feederDaysOnFeed, estimatedWeightFromADG, getLatestWeightForAnimal, getADGDefault, formatCompactDollar } from "../lib/helpers.js";
 import { Card, Btn, Input, Select, SectionTitle } from "./ui.jsx";
+import { todayLocalISODate, localISODatePlusDays } from "../lib/dateUtils.js";
 
 // Feeder helpers (used only in FeederProgram)
 function getFCRDefault(species, feedType) {
@@ -83,7 +84,7 @@ export default function FeederCattle({ animals, setAnimals, feederPrograms, setF
   useEffect(() => {
     if (!feederPreselectAnimalId || !setFeederPreselectAnimalId) return;
     const weight = getLatestWeightForAnimal(animals, feederPreselectAnimalId);
-    const today = new Date().toISOString().split("T")[0];
+    const today = todayLocalISODate();
     setShowBulkAdd(false);
     setShowAdd(true);
     setForm(p => ({ ...p, animalId: feederPreselectAnimalId, startingWeight: weight, startDate: today }));
@@ -263,7 +264,7 @@ export default function FeederCattle({ animals, setAnimals, feederPrograms, setF
               const marketPrice = parseFloat(bulkCalcForm.marketPricePerLb) || 0;
               const gainPerHead = targetWt > startWt ? targetWt - startWt : 0;
               const estimatedDaysToFinish = (gainPerHead > 0 && adg > 0) ? Math.max(0, Math.ceil(gainPerHead / adg)) : null;
-              const estimatedFinishDate = estimatedDaysToFinish != null ? (() => { const d = new Date(); d.setDate(d.getDate() + estimatedDaysToFinish); return d.toISOString().split("T")[0]; })() : null;
+              const estimatedFinishDate = estimatedDaysToFinish != null ? localISODatePlusDays(estimatedDaysToFinish) : null;
               const totalLbsGain = head * gainPerHead;
               const totalFeedConsumed = totalLbsGain * conversion;
               const totalFeedCost = totalLbsGain * conversion * costPerLb;
@@ -436,7 +437,7 @@ export default function FeederCattle({ animals, setAnimals, feederPrograms, setF
             const adg = (fp.adg != null && fp.adg > 0) ? fp.adg : getADGDefault(animal.species);
             const lbsToGo = (targetWeight != null && currentWeight != null && targetWeight > currentWeight) ? targetWeight - currentWeight : 0;
             const estimatedDaysToFinish = (lbsToGo > 0 && adg > 0) ? Math.max(0, Math.ceil(lbsToGo / adg)) : null;
-            const estimatedFinishDate = estimatedDaysToFinish != null ? (() => { const d = new Date(); d.setDate(d.getDate() + estimatedDaysToFinish); return d.toISOString().split("T")[0]; })() : null;
+            const estimatedFinishDate = estimatedDaysToFinish != null ? localISODatePlusDays(estimatedDaysToFinish) : null;
             const lbsGainSoFar = currentWeight != null && startWeight > 0 ? Math.max(0, currentWeight - startWeight) : 0;
             const progressBarPct = (targetWeight != null && startWeight != null && targetWeight > startWeight && currentWeight != null)
               ? Math.min(100, Math.max(0, ((currentWeight - startWeight) / (targetWeight - startWeight)) * 100))

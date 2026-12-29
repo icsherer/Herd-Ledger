@@ -33,20 +33,7 @@ export async function loadAllData(userId) {
 }
 
 async function loadAllDataFallback(userId) {
-  const [
-    { data: animalsRows },
-    { data: tasksRows },
-    { data: gestRows },
-    { data: contactRows },
-    { data: expenseRows },
-    { data: feederRows },
-    { data: salesRows },
-    { data: notesRows },
-    { data: pastureRows },
-    { data: feedLogRows },
-    { data: settingsRow },
-    { data: offspringRaw },
-  ] = await Promise.all([
+  const results = await Promise.all([
     supabase.from('animals').select('id,user_id,name,tag,species,breed,sex,dob,notes,extra_data,updated_at,deleted_at').eq('user_id', userId).is('deleted_at', null),
     supabase.from('tasks').select('*').eq('user_id', userId),
     supabase.from('gestations').select('id,user_id,animal_id,sire,notes,status,due_date,breeding_date,gestation_days,delivered_at,created_at_src,due_date_start,due_date_end,breeding_date_end,running_with_bull,sire_animal_id,calf_notes,calf_stillborn,calf_recorded_at,calf_birth_weight,calf_offspring_count,calf_sex,calf_tag,calf_name,calf_animal_id,updated_at,deleted_at').eq('user_id', userId).is('deleted_at', null),
@@ -60,6 +47,30 @@ async function loadAllDataFallback(userId) {
     supabase.from('user_settings').select('*').eq('user_id', userId).maybeSingle(),
     supabase.from('user_data').select('data').eq('user_id', userId).eq('key', 'offspring').maybeSingle(),
   ]);
+  const labels = [
+    'animals', 'tasks', 'gestations', 'contacts', 'expenses', 'feeder_programs',
+    'load_sales', 'notes', 'pastures', 'pasture_feed_logs', 'user_settings', 'offspring',
+  ];
+  const failed = results
+    .map((r, i) => (r.error ? `${labels[i]}: ${r.error.message || r.error}` : null))
+    .filter(Boolean);
+  if (failed.length > 0) {
+    throw new Error(`Failed to load farm data (${failed.join('; ')})`);
+  }
+  const [
+    { data: animalsRows },
+    { data: tasksRows },
+    { data: gestRows },
+    { data: contactRows },
+    { data: expenseRows },
+    { data: feederRows },
+    { data: salesRows },
+    { data: notesRows },
+    { data: pastureRows },
+    { data: feedLogRows },
+    { data: settingsRow },
+    { data: offspringRaw },
+  ] = results;
   return buildResult({
     animalsRows, tasksRows, gestRows, contactRows, expenseRows,
     feederRows, salesRows, notesRows, pastureRows, feedLogRows,
@@ -219,20 +230,30 @@ function buildResult({ animalsRows, tasksRows, gestRows, contactRows, expenseRow
 // ── SAVE HELPERS ──────────────────────────────────────────────────────────────
 
 async function syncRows(table, userId, rows, idField = 'id', softDelete = false) {
-  if (rows.length === 0) return;
-
-  // Chunk upserts to avoid statement timeouts on large tables
-  const CHUNK = 50;
-  for (let i = 0; i < rows.length; i += CHUNK) {
-    const chunk = rows.slice(i, i + CHUNK);
-    const { error } = await supabase.from(table).upsert(chunk, { onConflict: idField });
-    if (error) { console.error(`[DB] ${table} upsert error:`, error); return; }
+  // Empty state is a real save (user deleted the last record of this type).
+  // Skip upserts, but still delete/soft-delete DB rows that are no longer in state.
+  // Safe only because a failed load never enables persist (see loadAllData).
+  if (rows.length > 0) {
+    // Chunk upserts to avoid statement timeouts on large tables
+    const CHUNK = 50;
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      const chunk = rows.slice(i, i + CHUNK);
+      const { error } = await supabase.from(table).upsert(chunk, { onConflict: idField });
+      if (error) {
+        console.error(`[DB] ${table} upsert error:`, error);
+        throw error;
+      }
+    }
   }
 
   // Soft-delete or hard-delete rows no longer in current state
   let existingQuery = supabase.from(table).select(idField).eq('user_id', userId);
   if (softDelete) existingQuery = existingQuery.is('deleted_at', null);
-  const { data: existing } = await existingQuery;
+  const { data: existing, error: existingErr } = await existingQuery;
+  if (existingErr) {
+    console.error(`[DB] ${table} list error:`, existingErr);
+    throw existingErr;
+  }
   const currentIds = new Set(rows.map(r => r[idField]));
   const toDelete = (existing || []).map(r => r[idField]).filter(id => !currentIds.has(id));
   if (toDelete.length > 0) {
@@ -240,11 +261,17 @@ async function syncRows(table, userId, rows, idField = 'id', softDelete = false)
       const { error: delErr } = await supabase
         .from(table).update({ deleted_at: new Date().toISOString() })
         .eq('user_id', userId).in(idField, toDelete);
-      if (delErr) console.error(`[DB] ${table} soft-delete error:`, delErr);
+      if (delErr) {
+        console.error(`[DB] ${table} soft-delete error:`, delErr);
+        throw delErr;
+      }
     } else {
       const { error: delErr } = await supabase
         .from(table).delete().eq('user_id', userId).in(idField, toDelete);
-      if (delErr) console.error(`[DB] ${table} delete error:`, delErr);
+      if (delErr) {
+        console.error(`[DB] ${table} delete error:`, delErr);
+        throw delErr;
+      }
     }
   }
 }
@@ -440,7 +467,10 @@ export async function persistSettings(userId, settings) {
     vaccination_protocols: settings.vaccinationProtocols ?? [],
     updated_at: new Date().toISOString(),
   }, { onConflict: 'user_id' });
-  if (error) console.error('[DB] user_settings upsert error:', error);
+  if (error) {
+    console.error('[DB] user_settings upsert error:', error);
+    throw error;
+  }
 }
 
 export async function saveBillOfSale(supabase, userId, data) {
@@ -467,7 +497,10 @@ export async function persistOffspring(userId, offspring) {
     { user_id: userId, key: 'offspring', data: offspring },
     { onConflict: 'user_id,key' }
   );
-  if (error) console.error('[DB] offspring upsert error:', error);
+  if (error) {
+    console.error('[DB] offspring upsert error:', error);
+    throw error;
+  }
 }
 
 // ── HAY INVENTORY ─────────────────────────────────────────────────────────────

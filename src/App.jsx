@@ -247,9 +247,12 @@ export default function App() {
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const initialLoadDone = useRef(false);
   const [loadDone, setLoadDone] = useState(false);
+  const [loadError, setLoadError] = useState(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [saveStatus, setSaveStatus] = useState(null); // null | "saving" | "saved" | "error"
   const saveStatusTimeoutRef = useRef(null);
   const saveIndicatorEnabled = useRef(false);
+  const saveErrorSticky = useRef(false);
 
   const isGuest = user?.isGuest === true;
   const isProUser = subscription.status === 'active' || subscription.status === 'trialing' || subscription.grandfathered;
@@ -281,8 +284,16 @@ export default function App() {
     return () => clearTimeout(t);
   }, [loadDone]);
 
+  function markSaveFailed() {
+    saveErrorSticky.current = true;
+    if (saveStatusTimeoutRef.current) clearTimeout(saveStatusTimeoutRef.current);
+    setSaveStatus("error");
+  }
+
   function completeSave() {
-    if (!saveIndicatorEnabled.current) return;
+    // Keep a prior failure visible until a later save succeeds.
+    if (!saveIndicatorEnabled.current && !saveErrorSticky.current) return;
+    saveErrorSticky.current = false;
     setSaveStatus("saved");
     if (saveStatusTimeoutRef.current) clearTimeout(saveStatusTimeoutRef.current);
     saveStatusTimeoutRef.current = setTimeout(() => setSaveStatus(null), 2000);
@@ -332,11 +343,13 @@ export default function App() {
       setContacts([]);
       initialLoadDone.current = false;
       setLoadDone(false);
+      setLoadError(null);
       return;
     }
     if (user.isGuest) {
       initialLoadDone.current = false;
       setLoadDone(false);
+      setLoadError(null);
       try {
         const raw = localStorage.getItem(GUEST_STORAGE_KEY);
         const data = raw ? JSON.parse(raw) : {};
@@ -378,6 +391,7 @@ export default function App() {
 
     initialLoadDone.current = false;
     setLoadDone(false);
+    setLoadError(null);
     loadAllData(user.id).then(({
       animals: animalsData, tasks: tasksData, gestations: gestationsData,
       contacts: contactsData, expenses: expensesData, feederPrograms: feederData,
@@ -406,9 +420,13 @@ export default function App() {
       setLoadDone(true);
     }).catch(err => {
       console.error('[DB] loadAllData failed:', err);
-      setLoadDone(true);
+      // Never mark load complete on failure — persist must stay disabled so a
+      // blank fallback state cannot overwrite or delete the user's real rows.
+      setLoadError(err?.message || "Could not load your farm data.");
+      setLoadDone(false);
+      initialLoadDone.current = false;
     });
-  }, [user?.id, user?.isGuest]);
+  }, [user?.id, user?.isGuest, loadAttempt]);
 
   const PERSIST_DEBOUNCE_MS = 2000;
 
@@ -481,7 +499,7 @@ export default function App() {
         lastLoadedAt.current = Date.now();
         logAnimalHistory(user.id, animalsRef.current);
         completeSave();
-      } catch (_) { if (saveIndicatorEnabled.current) setSaveStatus("error"); }
+      } catch (_) { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, animals]);
@@ -492,7 +510,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistGestations(user.id, gestationsRef.current); completeSave(); }
-      catch (_) { if (saveIndicatorEnabled.current) setSaveStatus("error"); }
+      catch (_) { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, gestations]);
@@ -503,7 +521,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistNotes(user.id, notesRef.current); completeSave(); }
-      catch (_) { if (saveIndicatorEnabled.current) setSaveStatus("error"); }
+      catch (_) { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, notes]);
@@ -514,7 +532,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistOffspring(user.id, offspringRef.current); completeSave(); }
-      catch (_) { if (saveIndicatorEnabled.current) setSaveStatus("error"); }
+      catch (_) { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, offspring]);
@@ -525,7 +543,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistSettings(user.id, settingsRef.current); completeSave(); }
-      catch (_) { if (saveIndicatorEnabled.current) setSaveStatus("error"); }
+      catch (_) { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, settings]);
@@ -536,7 +554,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistFeederPrograms(user.id, feederProgramsRef.current); completeSave(); }
-      catch (_) { if (saveIndicatorEnabled.current) setSaveStatus("error"); }
+      catch (_) { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, feederPrograms]);
@@ -547,7 +565,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistPastures(user.id, pasturesRef.current, pastureBaleCountsRef.current); completeSave(); }
-      catch (_) { if (saveIndicatorEnabled.current) setSaveStatus("error"); }
+      catch (_) { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, pastures, pastureBaleCounts]);
@@ -558,7 +576,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistPastureFeedLogs(user.id, pastureFeedLogsRef.current); completeSave(); }
-      catch (_) { if (saveIndicatorEnabled.current) setSaveStatus("error"); }
+      catch (_) { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, pastureFeedLogs]);
@@ -569,7 +587,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistExpenses(user.id, expensesRef.current); completeSave(); }
-      catch (_) { if (saveIndicatorEnabled.current) setSaveStatus("error"); }
+      catch (_) { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, expenses]);
@@ -580,7 +598,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistLoadSales(user.id, loadSalesRef.current); completeSave(); }
-      catch (_) { if (saveIndicatorEnabled.current) setSaveStatus("error"); }
+      catch (_) { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, loadSales]);
@@ -591,7 +609,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistTasks(user.id, tasksRef.current); completeSave(); }
-      catch (_) { if (saveIndicatorEnabled.current) setSaveStatus("error"); }
+      catch (_) { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, tasks]);
@@ -602,7 +620,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistContacts(user.id, contactsRef.current); completeSave(); }
-      catch (_) { if (saveIndicatorEnabled.current) setSaveStatus("error"); }
+      catch (_) { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, contacts]);
@@ -669,6 +687,18 @@ export default function App() {
       return <ResetPasswordPage />;
     }
     return <Auth onLogin={() => {}} onContinueAsGuest={() => setUser(GUEST_USER)} />;
+  }
+
+  if (loadError && !user.isGuest) {
+    return (
+      <div style={{ minHeight: "100vh", background: "var(--cream)", display: "flex", alignItems: "center", justifyContent: "center", padding: "24px" }}>
+        <div style={{ maxWidth: "420px", textAlign: "center" }}>
+          <p style={{ color: "var(--ink2)", fontSize: "16px", marginBottom: "8px", fontWeight: 600 }}>Could not load your farm data.</p>
+          <p style={{ color: "var(--muted)", fontSize: "14px", marginBottom: "20px" }}>Saving is paused so existing records are not overwritten. Check your connection and try again.</p>
+          <button type="button" onClick={() => setLoadAttempt(n => n + 1)} style={{ padding: "10px 20px", background: "var(--green)", color: "#fff", border: "none", borderRadius: "var(--radius)", fontWeight: 600, cursor: "pointer" }}>Retry</button>
+        </div>
+      </div>
+    );
   }
 
   if (typeof window !== "undefined" && window.location.pathname === "/account") {

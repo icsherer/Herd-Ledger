@@ -182,6 +182,7 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
       priority: form.priority || "Medium",
       animalId: (form.animalId || "").trim() || undefined,
       pastureName: (form.pastureName || "").trim() || undefined,
+      notes: (form.notes || "").trim() || undefined,
       recurring: form.recurring || "One time",
     } : t));
     setEditingId(null);
@@ -212,6 +213,7 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
               priority: task.priority,
               animalId: task.animalId,
               pastureName: task.pastureName,
+              notes: task.notes,
               recurring: task.recurring,
               completed: false,
             }];

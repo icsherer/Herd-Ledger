@@ -93,6 +93,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
     const qty = Number(editForm.quantity);
     if (isNaN(qty) || qty < 0) return;
     setSaving(true);
+    const existingLot = hayLots.find(l => l.id === editingLotId);
     const updatedLot = {
       id: editingLotId,
       type: editForm.type,
@@ -102,6 +103,8 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
       costPerBale: Number(editForm.costPerBale) || 0,
       pastureId: editForm.pastureId || null,
       notes: editForm.notes || null,
+      homeGrown: existingLot?.homeGrown || false,
+      cuttingNumber: existingLot?.cuttingNumber || null,
     };
     if (user && !user.isGuest) {
       await saveHayLot(user.id, updatedLot);

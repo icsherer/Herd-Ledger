@@ -60,7 +60,7 @@ vercel.json                   # SPA rewrites for /privacy and /account routes
 ## Database Tables (Supabase)
 - `animals` — core columns + `extra_data jsonb` for all extra fields
 - `gestations` — breeding records with due_date_start, due_date_end, sire_animal_id, running_with_bull
-- `tasks`, `contacts`, `expenses` (`vendor_payee`), `feeder_programs`, `load_sales`, `notes`, `pastures` (`total_bales`), `pasture_feed_logs` (`notes`, `days_lasted`, `empty_date`)
+- `tasks` (`notes`, `completed_at`, `source_id`, `auto_generated`), `contacts`, `expenses` (`vendor_payee`, `notes`, `pasture_name`), `feeder_programs` (`starting_weight`, `target_weight`, `cost_per_lb`, `daily_feed_lbs`, `additional_expenses`, `market_price_per_lb`), `load_sales`, `notes`, `pastures` (`total_bales`), `pasture_feed_logs` (`notes`, `days_lasted`, `empty_date`)
 - `user_settings` — includes `farm_logo text` column
 - `bill_of_sales` — generated BOS records (user_id, animal_ids, buyer info, sale details, pdf_url)
 - `user_data` — legacy table kept for `offspring` key only, DO NOT DROP
@@ -172,6 +172,7 @@ Defined in `vercel.json` as SPA rewrites (all serve `index.html`):
 
 ## Bugs Fixed (reference)
 - **Expense payee** — `vendorPayee` persists on `expenses.vendor_payee`. The form kept it in state, but the column was missing so `persistExpenses` dropped it on every save
+- **Reload field loss** — task notes, expense notes/pasture links, feeder weights and feed cost, and hay home-grown/cutting now persist. Apply `supabase/migrations/20261229180000_persist_missing_ui_fields.sql` before or with the deploy
 - **Pasture bale true-up** — bales on hand stored as `pastures.total_bales`, set from the Pastures screen
 - **Feed history** — pasture feed log entries are editable. `pasture_feed_logs` also stores `notes`, `days_lasted`, and `empty_date` so those edits survive reload
 - **Breeding records** — editable from Gestation History on the animal profile, in addition to active cards in Gestation.jsx

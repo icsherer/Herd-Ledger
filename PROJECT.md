@@ -1,4 +1,4 @@
-# Herd Ledger — CLAUDE.md
+# Herd Ledger — PROJECT.md
 
 ## Project Overview
 Herd Ledger (herdledger.app) is a React/Vite + Supabase livestock management app for ranchers. Supports cattle, horses, sheep, goats, pigs, poultry and more. Tracks animals, gestation, pastures, expenses, sales, tasks, journal notes, and feeder programs. Wrapped with Capacitor for iOS and Android. Monetized via Stripe ($9.99/mo, $79.99/yr, 14-day trial).
@@ -60,7 +60,7 @@ vercel.json                   # SPA rewrites for /privacy and /account routes
 ## Database Tables (Supabase)
 - `animals` — core columns + `extra_data jsonb` for all extra fields
 - `gestations` — breeding records with due_date_start, due_date_end, sire_animal_id, running_with_bull
-- `tasks`, `contacts`, `expenses`, `feeder_programs`, `load_sales`, `notes`, `pastures`, `pasture_feed_logs`
+- `tasks`, `contacts`, `expenses` (`vendor_payee`), `feeder_programs`, `load_sales`, `notes`, `pastures` (`total_bales`), `pasture_feed_logs` (`notes`, `days_lasted`, `empty_date`)
 - `user_settings` — includes `farm_logo text` column
 - `bill_of_sales` — generated BOS records (user_id, animal_ids, buyer info, sale details, pdf_url)
 - `user_data` — legacy table kept for `offspring` key only, DO NOT DROP
@@ -135,8 +135,9 @@ Confirm Bred auto-creates a gestation record using the heat's `observedDate` as 
 
 ## Breeding Records — Edit / Delete
 - Edit and Delete buttons on active gestation cards in Gestation.jsx
-- Delete button also in Gestation History section on animal profile in Animals.jsx (`deletingGestationIdProfile` state)
-- Both use inline confirmation: "Delete this breeding record?" + Yes, Delete + Cancel
+- Edit and Delete on Gestation History in the animal profile (Animals.jsx). Delete uses `deletingGestationIdProfile`
+- Mark as Delivered on the profile opens the offspring form immediately (`showOffspringForm`). Saving marks the record delivered and adds the offspring to the herd
+- Both deletes use inline confirmation: "Delete this breeding record?" + Yes, Delete + Cancel
 - Deleting a gestation clears `linkedGestationId` from the linked heat cycle via `setAnimals`
 
 ## Tag Colors
@@ -170,6 +171,11 @@ Defined in `vercel.json` as SPA rewrites (all serve `index.html`):
 - Account deletion (#13) — required for App Store, not yet built
 
 ## Bugs Fixed (reference)
+- **Expense payee** — `vendorPayee` persists on `expenses.vendor_payee`. The form kept it in state, but the column was missing so `persistExpenses` dropped it on every save
+- **Pasture bale true-up** — bales on hand stored as `pastures.total_bales`, set from the Pastures screen
+- **Feed history** — pasture feed log entries are editable. `pasture_feed_logs` also stores `notes`, `days_lasted`, and `empty_date` so those edits survive reload
+- **Breeding records** — editable from Gestation History on the animal profile, in addition to active cards in Gestation.jsx
+- **Mark as Delivered** — on the animal profile, opens the offspring form immediately. Saving marks the breeding record delivered and adds the offspring to the herd
 - **Empty sale object** — `a.sale` can be `{}` from old data; always guard with `a.sale && a.sale.dateSold`
 - **Vaccinations/health records** now log to journal automatically
 - **Offspring terms** — species-specific names use `OFFSPRING_TERM_BY_SPECIES` from `constants.js`; never hardcode "calf"

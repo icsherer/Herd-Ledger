@@ -3,7 +3,7 @@ import { supabase } from "../supabase";
 
 const SUPABASE_FUNCTIONS_URL = "https://ugjtrdnqrlanrenhsddf.supabase.co/functions/v1";
 
-export default function UpgradeModal({ user, onClose }) {
+export default function UpgradeModal({ onClose }) {
   const [loading, setLoading] = useState(null); // 'monthly' | 'annual' | null
   const [error, setError] = useState(null);
 

@@ -79,7 +79,7 @@ export function generateBillOfSale({
         }
       }
       doc.addImage(src, 'PNG', MARGIN, y, lw, lh);
-    } catch (_) {
+    } catch {
       // Logo failed silently
     }
   }

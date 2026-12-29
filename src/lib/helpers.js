@@ -244,7 +244,7 @@ export function feederDaysOnFeed(startDateStr) {
 }
 
 /** Estimated current weight from ADG (last two weights, extrapolated to now). Returns null if not enough data. */
-export function estimatedWeightFromADG(animal, feederStartDateStr) {
+export function estimatedWeightFromADG(animal) {
   const weights = [...(animal?.weights || [])].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
   if (weights.length < 2) return null;
   const first = weights[0];

@@ -295,7 +295,7 @@ export async function persistAnimals(userId, animals, { onStaleData, lastLoadedA
   const rows = animals.map(a => {
     const { id, name, tag, species, breed, sex, dob, notes, ...rest } = a;
     // Strip photo from extra_data — too large to upsert on every save
-    const { photo, ...restNoPhoto } = rest;
+    const { photo: _photo, ...restNoPhoto } = rest;
     return {
       id, user_id: userId, name: name ?? null, tag: tag ?? null,
       species: species ?? null, breed: breed ?? null, sex: sex ?? null,

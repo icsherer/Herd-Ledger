@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { SPECIES, PASTURE_SPECIES, INTACT_MALE_TERM_BY_SPECIES } from "../lib/constants.js";
-import { getAnimalName, fmt, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, pastureNameEq, getCanonicalPastureNames, resolvePastureName, createMovementJournalEntry, dueDate, dueDateRangeFromSingleDate, feederDaysOnFeed, displaySex, isBreedingMale, getLatestWeightForAnimal } from "../lib/helpers.js";
+import { getAnimalName, fmt, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, pastureNameEq, getCanonicalPastureNames, resolvePastureName, dueDateRangeFromSingleDate, feederDaysOnFeed, displaySex, isBreedingMale, getLatestWeightForAnimal } from "../lib/helpers.js";
 import { Card, Btn, Input, PastureCombo, SectionTitle, Select, Textarea } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
@@ -8,15 +8,11 @@ import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
 const FEED_TYPES = ["Hay Bale", "Round Bale", "Square Bale", "Grain", "Supplement", "Other"];
 
 // ── Pastures ───────────────────────────────────────────────────────────────────
-export default function Pastures({ animals, setAnimals, pastures, setPastures, pastureBaleCounts = {}, setPastureBaleCounts, pastureFeedLogs = {}, setPastureFeedLogs, setExpenses, setTab, setViewingAnimal, feederPrograms, gestations, setGestations, notes, setNotes, isProUser, setShowUpgradeModal }) {
+export default function Pastures({ animals, setAnimals, pastures, setPastures, pastureBaleCounts = {}, setPastureBaleCounts, pastureFeedLogs = {}, setPastureFeedLogs, setExpenses, setTab, setViewingAnimal, feederPrograms, gestations, setGestations, setNotes }) {
   const [showAddPasture, setShowAddPasture] = useState(false);
   const [newPastureName, setNewPastureName] = useState("");
-  const [selectedIds, setSelectedIds] = useState([]);
-  const [bulkMoveTo, setBulkMoveTo] = useState("");
-  const [bulkMoveNotes, setBulkMoveNotes] = useState("");
   const [runningWithBullPrompt, setRunningWithBullPrompt] = useState(null);
   const [runningWithBullStep, setRunningWithBullStep] = useState("ask");
-  const [runningWithBullForm, setRunningWithBullForm] = useState({ startDate: "", endDate: "" });
   const [runningWithBullCheckPending, setRunningWithBullCheckPending] = useState(null);
   const [pendingMove, setPendingMove] = useState(null);
   const [twoBullsWarningPending, setTwoBullsWarningPending] = useState(null);
@@ -60,6 +56,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
     if (!runningWithBullCheckPending || (!animals && !pendingMove?.nextAnimals)) return;
     const animalsToUse = pendingMove?.nextAnimals ?? animals;
     const { pastureName, promptType, movedFemales, eligibleFemales, maleAnimal } = runningWithBullCheckPending;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- consume the pending bull-check flag after a pasture move
     setRunningWithBullCheckPending(null);
     const male = maleAnimal || getBreedingMaleInPasture(animalsToUse, pastureName);
     const dismissedKey = male && pastureName ? `${(pastureName || "").trim().toLowerCase()}|${male.id}` : "";
@@ -70,7 +67,6 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
     if (promptType === "female_moved" && movedFemales?.length > 0 && male) {
       setRunningWithBullPrompt({ pastureName, maleAnimal: male, eligibleFemales: movedFemales, promptType: "female_moved" });
       setRunningWithBullStep("ask");
-      setRunningWithBullForm({ startDate: "", endDate: "" });
       return;
     }
     if (!male) {
@@ -81,7 +77,6 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
     if (eligible.length > 0) {
       setRunningWithBullPrompt({ pastureName, maleAnimal: male, eligibleFemales: eligible, promptType: "bull_moved" });
       setRunningWithBullStep("ask");
-      setRunningWithBullForm({ startDate: "", endDate: "" });
     } else {
       setPendingMove(null);
     }
@@ -103,8 +98,6 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
       });
     }
   });
-  const selectedAnimals = pastureEligible.filter(a => selectedIds.includes(a.id));
-
   function addPasture() {
     const name = newPastureName?.trim();
     if (!name) return;
@@ -113,10 +106,6 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
     setPastures(prev => [...(prev || []), name].sort((a, b) => a.localeCompare(b)));
     setNewPastureName("");
     setShowAddPasture(false);
-  }
-
-  function toggleSelect(id) {
-    setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
   }
 
   function getFeedLog(pastureName) {
@@ -332,108 +321,6 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
     setFeedForm({ feedType: FEED_TYPES[0], quantity: "1", cost: "", date: todayLocalISODate(), notes: "", daysLasted: "" });
   }
 
-  function doBulkMove() {
-    const raw = bulkMoveTo?.trim();
-    if (!raw || selectedIds.length === 0) return;
-    const toPasture = resolvePastureName(raw, sortedNames);
-    const dateMovedIn = todayLocalISODate();
-    const notes = bulkMoveNotes?.trim() || undefined;
-    const journalEntries = [];
-    const nextAnimals = (animals || []).map(an => {
-      if (!selectedIds.includes(an.id)) return an;
-      const movementId = Date.now().toString() + "-" + an.id;
-      const movePayload = { pastureName: toPasture, dateMovedIn, notes, movementId };
-      const prevPasture = (an.movements || [])[0]?.pastureName;
-      if (setNotes) journalEntries.push(createMovementJournalEntry(an, prevPasture, toPasture, dateMovedIn, notes, movementId));
-      return { ...an, movements: [{ ...movePayload }, ...(an.movements || [])] };
-    });
-    const alreadyInPasture = (animals || []).filter(a => !selectedIds.includes(a.id) && pastureNameEq((a.movements || [])[0]?.pastureName, toPasture));
-    const movedAnimals = (animals || []).filter(a => selectedIds.includes(a.id));
-    const currentMalesBySpecies = countIntactMalesBySpecies(alreadyInPasture);
-    const movedMalesBySpecies = countIntactMalesBySpecies(movedAnimals);
-    let multipleMales = null;
-    for (const species of Object.keys(SPECIES)) {
-      const current = currentMalesBySpecies[species] || 0;
-      const moved = movedMalesBySpecies[species] || 0;
-      if (current + moved < 2) continue;
-      const term = INTACT_MALE_TERM_BY_SPECIES[species] || "male";
-      const termPlural = term + "s";
-      multipleMales = { count: current, termLabel: termPlural, pastureName: toPasture };
-      break;
-    }
-    if (multipleMales) {
-      setTwoBullsWarningPending({
-        nextAnimals,
-        journalEntries,
-        count: multipleMales.count,
-        termLabel: multipleMales.termLabel,
-        pastureName: toPasture,
-      });
-      setSelectedIds([]);
-      setBulkMoveTo("");
-      setBulkMoveNotes("");
-      return;
-    }
-    const male = getBreedingMaleInPasture(nextAnimals, toPasture);
-    const eligible = male ? getEligibleFemalesForRunningWithBull(nextAnimals, gestations, toPasture, male) : [];
-    if (male && eligible.length > 0) {
-      const movedIds = new Set(selectedIds);
-      const movedFemales = eligible.filter(f => movedIds.has(f.id));
-      const promptType = movedFemales.length > 0 ? "female_moved" : "bull_moved";
-      setPendingMove({ nextAnimals, journalEntries, movedIds: selectedIds.slice() });
-      setRunningWithBullCheckPending({ pastureName: toPasture, promptType, movedFemales, eligibleFemales: eligible, maleAnimal: male });
-      setSelectedIds([]);
-      setBulkMoveTo("");
-      setBulkMoveNotes("");
-      return;
-    }
-    setAnimals(nextAnimals);
-    if (setNotes && journalEntries.length > 0) setNotes(prev => [...journalEntries, ...prev]);
-    setSelectedIds([]);
-    setBulkMoveTo("");
-    setBulkMoveNotes("");
-  }
-
-  function confirmRunningWithBull() {
-    if (!runningWithBullPrompt || !setGestations || !runningWithBullForm.startDate) return;
-    const { maleAnimal, eligibleFemales } = runningWithBullPrompt;
-    const start = runningWithBullForm.startDate;
-    const end = (runningWithBullForm.endDate || "").trim() ? runningWithBullForm.endDate : null;
-    const newRecords = eligibleFemales.map(an => {
-      const totalDays = SPECIES[an.species]?.days || 150;
-      const minDays = SPECIES[an.species]?.minDays ?? totalDays;
-      const maxDays = SPECIES[an.species]?.maxDays ?? totalDays;
-      let dueStart, dueEnd;
-      if (end) {
-        dueStart = dueDate(start, totalDays);
-        dueEnd = dueDate(end, totalDays);
-      } else {
-        const range = dueDateRangeFromSingleDate(start, minDays, maxDays);
-        dueStart = range.dueDateStart;
-        dueEnd = range.dueDateEnd;
-      }
-      return {
-        animalId: an.id,
-        breedingDate: start,
-        breedingDateEnd: end || undefined,
-        runningWithBull: true,
-        dueDate: dueStart,
-        dueDateStart: dueStart,
-        dueDateEnd: dueEnd,
-        sire: getAnimalName(maleAnimal),
-        notes: "Running with bull",
-        id: Date.now().toString() + "-" + an.id,
-        gestationDays: totalDays,
-        status: "Active",
-        createdAt: new Date().toISOString(),
-      };
-    });
-    setGestations(p => [...p, ...newRecords]);
-    setRunningWithBullPrompt(null);
-    setRunningWithBullStep("ask");
-    setRunningWithBullForm({ startDate: "", endDate: "" });
-  }
-
   const dismissRunningWithBullPrompt = () => {
     if (runningWithBullPrompt?.pastureName && runningWithBullPrompt?.maleAnimal?.id) {
       runningWithBullDismissedRef.current.add(`${(runningWithBullPrompt.pastureName || "").trim().toLowerCase()}|${runningWithBullPrompt.maleAnimal.id}`);
@@ -441,7 +328,6 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
     setPendingMove(null);
     setRunningWithBullPrompt(null);
     setRunningWithBullStep("ask");
-    setRunningWithBullForm({ startDate: "", endDate: "" });
   };
 
   return (

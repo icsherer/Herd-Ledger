@@ -112,6 +112,8 @@ export function Input({ label, type, style = {}, onFocus: onFocusProp, onBlur: o
 }
 
 export function PastureCombo({ label, value, onChange, options = [], placeholder, id: listId, style = {}, onFocus: onFocusProp, onBlur: onBlurProp, ...props }) {
+  // Fallback id is only used when the parent did not pass a stable list id.
+  // eslint-disable-next-line react-hooks/purity -- Math.random runs during render solely to uniquify a datalist id
   const lid = listId || "pasture-list-" + Math.random().toString(36).slice(2);
   return (
     <div>

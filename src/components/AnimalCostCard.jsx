@@ -37,6 +37,7 @@ export default function AnimalCostCard({ animalId, supabase, userId }) {
   useEffect(() => {
     let cancelled = false;
     if (!animalId || !userId || !supabase) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset local card state when the animal/user context is missing
       setRows([]);
       setError("");
       setLoading(false);

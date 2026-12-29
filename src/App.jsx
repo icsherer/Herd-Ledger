@@ -373,7 +373,7 @@ export default function App() {
         setLoadSales(Array.isArray(data.loadSales) ? data.loadSales : []);
         setTasks(Array.isArray(data.tasks) ? data.tasks : []);
         setContacts(Array.isArray(data.contacts) ? data.contacts : []);
-      } catch (_) {
+      } catch {
         setAnimals([]);
         setGestations([]);
         setNotes([]);
@@ -426,14 +426,16 @@ export default function App() {
       setLoadDone(false);
       initialLoadDone.current = false;
     });
-  }, [user?.id, user?.isGuest, loadAttempt]);
+  }, [user?.id, user?.isGuest, loadAttempt]); // eslint-disable-line react-hooks/exhaustive-deps -- user object identity changes more often than id/guest; reload is keyed off those fields
 
   const PERSIST_DEBOUNCE_MS = 2000;
 
   // Tracks when data was last loaded or persisted — used to detect external DB changes
   const lastLoadedAt = useRef(0);
 
-  // Refs always mirror latest state so debounced callbacks never close over stale values
+  // Refs always mirror latest state so debounced callbacks never close over stale values.
+  // Updating .current during render is intentional; doing it in an effect would let a save run on stale data.
+  /* eslint-disable react-hooks/refs */
   const animalsRef = useRef(animals);
   animalsRef.current = animals;
   const gestationsRef = useRef(gestations);
@@ -460,6 +462,7 @@ export default function App() {
   tasksRef.current = tasks;
   const contactsRef = useRef(contacts);
   contactsRef.current = contacts;
+  /* eslint-enable react-hooks/refs */
 
   const persistGuest = () => {
     try {
@@ -478,7 +481,9 @@ export default function App() {
         tasks: tasksRef.current,
         contacts: contactsRef.current,
       }));
-    } catch (_) {}
+    } catch {
+      // Guest persistence is best-effort; quota errors should not crash the app.
+    }
   };
 
   useEffect(() => {
@@ -499,7 +504,7 @@ export default function App() {
         lastLoadedAt.current = Date.now();
         logAnimalHistory(user.id, animalsRef.current);
         completeSave();
-      } catch (_) { markSaveFailed(); }
+      } catch { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, animals]);
@@ -510,7 +515,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistGestations(user.id, gestationsRef.current); completeSave(); }
-      catch (_) { markSaveFailed(); }
+      catch { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, gestations]);
@@ -521,7 +526,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistNotes(user.id, notesRef.current); completeSave(); }
-      catch (_) { markSaveFailed(); }
+      catch { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, notes]);
@@ -532,7 +537,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistOffspring(user.id, offspringRef.current); completeSave(); }
-      catch (_) { markSaveFailed(); }
+      catch { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, offspring]);
@@ -543,7 +548,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistSettings(user.id, settingsRef.current); completeSave(); }
-      catch (_) { markSaveFailed(); }
+      catch { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, settings]);
@@ -554,7 +559,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistFeederPrograms(user.id, feederProgramsRef.current); completeSave(); }
-      catch (_) { markSaveFailed(); }
+      catch { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, feederPrograms]);
@@ -565,7 +570,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistPastures(user.id, pasturesRef.current, pastureBaleCountsRef.current); completeSave(); }
-      catch (_) { markSaveFailed(); }
+      catch { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, pastures, pastureBaleCounts]);
@@ -576,7 +581,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistPastureFeedLogs(user.id, pastureFeedLogsRef.current); completeSave(); }
-      catch (_) { markSaveFailed(); }
+      catch { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, pastureFeedLogs]);
@@ -587,7 +592,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistExpenses(user.id, expensesRef.current); completeSave(); }
-      catch (_) { markSaveFailed(); }
+      catch { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, expenses]);
@@ -598,7 +603,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistLoadSales(user.id, loadSalesRef.current); completeSave(); }
-      catch (_) { markSaveFailed(); }
+      catch { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, loadSales]);
@@ -609,7 +614,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistTasks(user.id, tasksRef.current); completeSave(); }
-      catch (_) { markSaveFailed(); }
+      catch { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, tasks]);
@@ -620,7 +625,7 @@ export default function App() {
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistContacts(user.id, contactsRef.current); completeSave(); }
-      catch (_) { markSaveFailed(); }
+      catch { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, contacts]);
@@ -638,7 +643,7 @@ export default function App() {
       setHayLots(lots);
       setHayLogs(logs);
     }).catch(err => console.error('[DB] loadHayInventory failed:', err));
-  }, [user?.id]);
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- hay load is keyed off user id, not the user object
 
   useEffect(() => {
     if (!user || user.isGuest) {
@@ -646,7 +651,7 @@ export default function App() {
       return;
     }
     loadSubscription(user.id).then(setSubscription).catch(() => {});
-  }, [user?.id, user?.isGuest]);
+  }, [user?.id, user?.isGuest]); // eslint-disable-line react-hooks/exhaustive-deps -- subscription load is keyed off user id/guest flag
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -656,7 +661,7 @@ export default function App() {
       const newSearch = params.toString();
       window.history.replaceState(null, "", newSearch ? `?${newSearch}` : window.location.pathname);
     }
-  }, [user?.id, user?.isGuest]);
+  }, [user?.id, user?.isGuest]); // eslint-disable-line react-hooks/exhaustive-deps -- payment success check is keyed off user id/guest flag
 
   const visibility = settings?.tabVisibility ?? DEFAULT_TAB_VISIBILITY;
   const visibleTabIds = new Set([
@@ -676,7 +681,7 @@ export default function App() {
   ]);
   useEffect(() => {
     if (!visibleTabIds.has(tab)) setTab("dashboard");
-  }, [tab, visibility.gestation, visibility.feeder, visibility.pastures, visibility.notes, visibility.expenses, visibility.sales, visibility.tasks, visibility.weaning]);
+  }, [tab, visibility.gestation, visibility.feeder, visibility.pastures, visibility.notes, visibility.expenses, visibility.sales, visibility.tasks, visibility.weaning]); // eslint-disable-line react-hooks/exhaustive-deps -- visibleTabIds is rebuilt every render; listed visibility flags are the real inputs
 
   if (typeof window !== "undefined" && window.location.pathname === "/privacy") {
     return <Privacy />;

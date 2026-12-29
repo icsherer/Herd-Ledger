@@ -4,7 +4,7 @@ import { SPECIES } from "../lib/constants.js";
 import { Card, Btn, SectionTitle } from "./ui.jsx";
 import { todayLocalISODate } from "../lib/dateUtils.js";
 
-export default function Weaning({ animals, setAnimals, offspring, setOffspring, setViewingAnimal, setTab }) {
+export default function Weaning({ animals, setAnimals, offspring, setOffspring }) {
   const todayStr = todayLocalISODate();
   const [weanConfirm, setWeanConfirm] = useState(null);
 

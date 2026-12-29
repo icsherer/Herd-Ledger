@@ -61,10 +61,6 @@ export default function FeederCattle({ animals, setAnimals, feederPrograms, setF
     marketPricePerLb: "",
   });
 
-  function updateFeederCalculator(fpId, updates) {
-    setFeederPrograms(prev => prev.map(f => f.id === fpId ? { ...f, ...updates } : f));
-  }
-
   function addStartingWeightIfMissing(animalId, dateStr, weightLb) {
     if (!setAnimals || !dateStr || weightLb == null || isNaN(weightLb) || weightLb <= 0) return;
     setAnimals(prev => prev.map(an => {
@@ -85,6 +81,7 @@ export default function FeederCattle({ animals, setAnimals, feederPrograms, setF
     if (!feederPreselectAnimalId || !setFeederPreselectAnimalId) return;
     const weight = getLatestWeightForAnimal(animals, feederPreselectAnimalId);
     const today = todayLocalISODate();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- open the add form when another tab preselects an animal
     setShowBulkAdd(false);
     setShowAdd(true);
     setForm(p => ({ ...p, animalId: feederPreselectAnimalId, startingWeight: weight, startDate: today }));
@@ -97,6 +94,7 @@ export default function FeederCattle({ animals, setAnimals, feederPrograms, setF
     const toAdd = feederBulkAnimalIds.filter(id => !inProgram.has(id)).map(id => ({ animalId: id, startingWeight: getLatestWeightForAnimal(animals, id) }));
     setFeederBulkAnimalIds([]);
     if (toAdd.length === 0) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- open the bulk-add form when another tab sends animal ids
     setShowAdd(false);
     setShowBulkAdd(true);
     setBulkFormShared({ startDate: "", dailyFeedLbs: "", feedType: "Corn", costPerLb: "", penName: "", adg: "3" });
@@ -119,7 +117,6 @@ export default function FeederCattle({ animals, setAnimals, feederPrograms, setF
   const totalProjectedNet = (feederPrograms || []).reduce((sum, fp) => {
     const animal = (animals || []).find(a => a.id === fp.animalId);
     if (!animal) return sum;
-    const daysOnFeed = feederDaysOnFeed(fp.startDate);
     const latestRecorded = (() => { const w = getLatestWeightForAnimal(animals, fp.animalId); return w ? parseFloat(w) : null; })();
     const estWeight = estimatedWeightFromADG(animal, fp.startDate);
     const currentWeight = latestRecorded ?? estWeight ?? fp.startingWeight;
@@ -554,7 +551,6 @@ export default function FeederCattle({ animals, setAnimals, feederPrograms, setF
         const targetWVal = fp?.targetWeight ?? (currentWVal ? currentWVal + 200 : 0);
         const startW = startWVal;
         const currentW = currentWVal;
-        const daysOnFeed = daysOnFeedVal;
         const targetW = targetWVal;
         const feedType = individualCalcOverrides.feedType || fp?.feedType || "Corn";
         const conversion = individualCalcOverrides.feedConversionRatio !== "" ? parseFloat(individualCalcOverrides.feedConversionRatio) : (fp?.feedConversionRatio ?? getFCRDefault(animal?.species || "Cattle", feedType));

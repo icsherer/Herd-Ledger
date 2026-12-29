@@ -22,6 +22,7 @@ import * as XLSX from "xlsx";
 import { getSexOptions, getOffspringSexOptions, getOffspringDefaultSex, getOffspringTerm, getCalculatedWeaningDate, getExpectedWeaningDate, getHealthStatus, getAnimalName, fmt, ageFromDob, getAgeInMonths, getAgeBasedSexTerm, getCanonicalPastureNames, resolvePastureName, pastureNameEq, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, getRunningWithMaleForFemale, createMovementJournalEntry, compressImageToBase64, isFemale, isMale, dueDate, dueDateRangeFromSingleDate, displaySex, fmtDueRange, fmtExposure, progress, breedingDateForProgress, daysUntilDue, birthDateWithinGestationWindow, breedingDateFromDelivery, isBreedingMale, feederDaysOnFeed, estimatedWeightFromADG, getLatestWeightForAnimal, getADGDefault, getNextExpectedHeatDate, checkInbreedingByParentIds } from "../lib/helpers.js";
 import { Card, Badge, Btn, Input, Select, Textarea, PastureCombo, SectionTitle } from "./ui.jsx";
 import ContactPicker from "./ContactPicker.jsx";
+import AnimalCostCard from "./AnimalCostCard.jsx";
 import { supabase } from "../supabase";
 import { sanitizeDate, sanitizeBirthDate, isValidDate, fixBreedingDueTwoDigitYear, DATE_WARN_INVALID } from "../lib/dateUtils.js";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
@@ -2449,6 +2450,8 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                 )}
               </div>
             </div>
+
+            <AnimalCostCard animalId={viewing.id} supabase={supabase} userId={user?.id} />
 
             {a.species === "Horse" && (
             <div className="hl-profile-section" style={{ marginTop: "24px" }}>

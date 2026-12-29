@@ -230,6 +230,7 @@ export default function App() {
   const [settings, setSettings] = useState(() => ({ ...DEFAULT_SETTINGS }));
   const [feederPrograms, setFeederPrograms] = useState([]);
   const [pastures, setPastures] = useState([]);
+  const [pastureBaleCounts, setPastureBaleCounts] = useState({});
   const [pastureFeedLogs, setPastureFeedLogs] = useState({});
   const [expenses, setExpenses] = useState([]);
   const [loadSales, setLoadSales] = useState([]);
@@ -323,6 +324,7 @@ export default function App() {
       setSettings({ ...DEFAULT_SETTINGS });
       setFeederPrograms([]);
       setPastures([]);
+      setPastureBaleCounts({});
       setPastureFeedLogs({});
       setExpenses([]);
       setLoadSales([]);
@@ -352,6 +354,7 @@ export default function App() {
         setSettings(settingsData);
         setFeederPrograms(feederData);
         setPastures(Array.isArray(data.pastures) ? data.pastures : []);
+        setPastureBaleCounts(data.pastureBaleCounts && typeof data.pastureBaleCounts === "object" ? data.pastureBaleCounts : {});
         setPastureFeedLogs(data.pastureFeedLogs && typeof data.pastureFeedLogs === "object" ? data.pastureFeedLogs : {});
         setExpenses(Array.isArray(data.expenses) ? data.expenses : []);
         setLoadSales(Array.isArray(data.loadSales) ? data.loadSales : []);
@@ -365,6 +368,7 @@ export default function App() {
         setSettings({ ...DEFAULT_SETTINGS });
         setFeederPrograms([]);
         setPastures([]);
+        setPastureBaleCounts({});
         setPastureFeedLogs({});
         setContacts([]);
       }
@@ -378,6 +382,7 @@ export default function App() {
       animals: animalsData, tasks: tasksData, gestations: gestationsData,
       contacts: contactsData, expenses: expensesData, feederPrograms: feederData,
       loadSales: salesData, notes: notesData, pastures: pasturesData,
+      pastureBaleCounts: baleCountsData,
       pastureFeedLogs: feedLogsData, settings: settingsData, offspring: offspringData,
     }) => {
       const { gestations: cleanedGestations, offspring: cleanedOffspring } =
@@ -391,6 +396,7 @@ export default function App() {
       setSettings({ ...DEFAULT_SETTINGS, ...settingsData });
       setFeederPrograms(filteredFeeder);
       setPastures(pasturesData);
+      setPastureBaleCounts(baleCountsData && typeof baleCountsData === "object" ? baleCountsData : {});
       setPastureFeedLogs(feedLogsData);
       setExpenses(expensesData);
       setLoadSales(salesData);
@@ -424,6 +430,8 @@ export default function App() {
   feederProgramsRef.current = feederPrograms;
   const pasturesRef = useRef(pastures);
   pasturesRef.current = pastures;
+  const pastureBaleCountsRef = useRef(pastureBaleCounts);
+  pastureBaleCountsRef.current = pastureBaleCounts;
   const pastureFeedLogsRef = useRef(pastureFeedLogs);
   pastureFeedLogsRef.current = pastureFeedLogs;
   const expensesRef = useRef(expenses);
@@ -445,6 +453,7 @@ export default function App() {
         settings: settingsRef.current,
         feederPrograms: feederProgramsRef.current,
         pastures: pasturesRef.current,
+        pastureBaleCounts: pastureBaleCountsRef.current,
         pastureFeedLogs: pastureFeedLogsRef.current,
         expenses: expensesRef.current,
         loadSales: loadSalesRef.current,
@@ -537,11 +546,11 @@ export default function App() {
     if (user.isGuest) { persistGuest(); completeSave(); return; }
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
-      try { await persistPastures(user.id, pasturesRef.current); completeSave(); }
+      try { await persistPastures(user.id, pasturesRef.current, pastureBaleCountsRef.current); completeSave(); }
       catch (_) { if (saveIndicatorEnabled.current) setSaveStatus("error"); }
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, pastures]);
+  }, [user, pastures, pastureBaleCounts]);
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
@@ -681,7 +690,7 @@ export default function App() {
       {tab === "animals"   && <TabErrorBoundary key="animals" setTab={setTab}><Animals animals={animals} setAnimals={setAnimals} offspring={offspring} setOffspring={setOffspring} gestations={gestations} setGestations={setGestations} user={user} viewingAnimal={viewingAnimal} setViewingAnimal={setViewingAnimal} search={animalsSearch} setSearch={setAnimalsSearch} filterHeatDue={animalsFilterHeatDue} setFilterHeatDue={setAnimalsFilterHeatDue} defaultSpecies={settings?.defaultSpecies ?? "Cattle"} feederPrograms={feederPrograms} setFeederPrograms={setFeederPrograms} setTab={setTab} setFeederPreselectAnimalId={setFeederPreselectAnimalId} setFeederBulkAnimalIds={setFeederBulkAnimalIds} setExpenses={setExpenses} settings={settings} setSettings={setSettings} pastures={pastures} notes={notes} setNotes={setNotes} setDeliveryGestureId={setDeliveryGestureId} promptAddOffspring={promptAddOffspring} setPromptAddOffspring={setPromptAddOffspring} contacts={contacts} setContacts={setContacts} isProUser={isProUser} setShowUpgradeModal={setShowUpgradeModal} /></TabErrorBoundary>}
       {tab === "gestation" && <TabErrorBoundary key="gestation" setTab={setTab}><Gestation animals={animals} setAnimals={setAnimals} gestations={gestations} setGestations={setGestations} user={user} offspring={offspring} setOffspring={setOffspring} setTab={setTab} setViewingAnimal={setViewingAnimal} deliveryGestureId={deliveryGestureId} setDeliveryGestureId={setDeliveryGestureId} setPromptAddOffspring={setPromptAddOffspring} highlightGestationId={highlightGestationId} setHighlightGestationId={setHighlightGestationId} isProUser={isProUser} setShowUpgradeModal={setShowUpgradeModal} /></TabErrorBoundary>}
       {tab === "feeder"    && <TabErrorBoundary key="feeder" setTab={setTab}><FeederCattle animals={animals} setAnimals={setAnimals} feederPrograms={feederPrograms} setFeederPrograms={setFeederPrograms} setTab={setTab} setViewingAnimal={setViewingAnimal} feederPreselectAnimalId={feederPreselectAnimalId} setFeederPreselectAnimalId={setFeederPreselectAnimalId} feederBulkAnimalIds={feederBulkAnimalIds} setFeederBulkAnimalIds={setFeederBulkAnimalIds} /></TabErrorBoundary>}
-      {tab === "pastures"  && <TabErrorBoundary key="pastures" setTab={setTab}><Pastures animals={animals} setAnimals={setAnimals} pastures={pastures} setPastures={setPastures} pastureFeedLogs={pastureFeedLogs} setPastureFeedLogs={setPastureFeedLogs} setExpenses={setExpenses} setTab={setTab} setViewingAnimal={setViewingAnimal} feederPrograms={feederPrograms} gestations={gestations} setGestations={setGestations} notes={notes} setNotes={setNotes} isProUser={isProUser} setShowUpgradeModal={setShowUpgradeModal} /></TabErrorBoundary>}
+      {tab === "pastures"  && <TabErrorBoundary key="pastures" setTab={setTab}><Pastures animals={animals} setAnimals={setAnimals} pastures={pastures} setPastures={setPastures} pastureBaleCounts={pastureBaleCounts} setPastureBaleCounts={setPastureBaleCounts} pastureFeedLogs={pastureFeedLogs} setPastureFeedLogs={setPastureFeedLogs} setExpenses={setExpenses} setTab={setTab} setViewingAnimal={setViewingAnimal} feederPrograms={feederPrograms} gestations={gestations} setGestations={setGestations} notes={notes} setNotes={setNotes} isProUser={isProUser} setShowUpgradeModal={setShowUpgradeModal} /></TabErrorBoundary>}
       {tab === "notes"     && <TabErrorBoundary key="notes" setTab={setTab}><Notes notes={notes} setNotes={setNotes} user={user} animals={animals} /></TabErrorBoundary>}
       {tab === "expenses"  && <TabErrorBoundary key="expenses" setTab={setTab}><Expenses expenses={expenses} setExpenses={setExpenses} animals={animals} pastures={pastures} setTab={setTab} setViewingAnimal={setViewingAnimal} /></TabErrorBoundary>}
       {tab === "sales"     && <TabErrorBoundary key="sales" setTab={setTab}><Sales animals={animals} setAnimals={setAnimals} loadSales={loadSales} setLoadSales={setLoadSales} expenses={expenses} settings={settings} contacts={contacts} supabase={supabase} userId={user?.id} isProUser={isProUser} setShowUpgradeModal={setShowUpgradeModal} /></TabErrorBoundary>}

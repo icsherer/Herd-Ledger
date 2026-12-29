@@ -190,6 +190,9 @@ export default function Expenses({ expenses, setExpenses, animals, pastures, set
                       <Badge color="var(--brass2)">{e.category || "Other"}</Badge>
                     </div>
                     <div style={{ fontWeight: 600, fontSize: "14px", color: "var(--ink)", wordBreak: "break-word" }}>{descLine}</div>
+                    {e.vendorPayee ? (
+                      <div style={{ fontSize: "12px", color: "var(--muted)", marginTop: "2px", wordBreak: "break-word" }}>{e.vendorPayee}</div>
+                    ) : null}
                   </div>
                   {/* Right: amount + icons */}
                   <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "5px", flexShrink: 0 }}>

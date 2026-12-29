@@ -51,7 +51,7 @@ async function loadAllDataFallback(userId) {
     supabase.from('tasks').select('*').eq('user_id', userId),
     supabase.from('gestations').select('id,user_id,animal_id,sire,notes,status,due_date,breeding_date,gestation_days,delivered_at,created_at_src,due_date_start,due_date_end,breeding_date_end,running_with_bull,sire_animal_id,calf_notes,calf_stillborn,calf_recorded_at,calf_birth_weight,calf_offspring_count,calf_sex,calf_tag,calf_name,calf_animal_id,updated_at,deleted_at').eq('user_id', userId).is('deleted_at', null),
     supabase.from('contacts').select('*').eq('user_id', userId),
-    supabase.from('expenses').select('id,user_id,date,amount,animal_id,category,description,updated_at,deleted_at').eq('user_id', userId).is('deleted_at', null),
+    supabase.from('expenses').select('id,user_id,date,amount,animal_id,category,description,vendor_payee,updated_at,deleted_at').eq('user_id', userId).is('deleted_at', null),
     supabase.from('feeder_programs').select('*').eq('user_id', userId),
     supabase.from('load_sales').select('*').eq('user_id', userId),
     supabase.from('notes').select('id,user_id,title,body,date,animal_id,movement_id,updated_at,deleted_at').eq('user_id', userId).is('deleted_at', null),
@@ -146,6 +146,7 @@ function buildResult({ animalsRows, tasksRows, gestRows, contactRows, expenseRow
   const expenses = (expenseRows || []).filter(r => !r.deleted_at).map(r => ({
     id: r.id, date: r.date, amount: r.amount != null ? Number(r.amount) : undefined,
     animalId: r.animal_id, category: r.category, description: r.description,
+    vendorPayee: r.vendor_payee || undefined,
   }));
 
   const feederPrograms = (feederRows || []).map(r => ({
@@ -172,6 +173,12 @@ function buildResult({ animalsRows, tasksRows, gestRows, contactRows, expenseRow
   }));
 
   const pastures = (pastureRows || []).map(r => r.name);
+  const pastureBaleCounts = {};
+  for (const r of (pastureRows || [])) {
+    if (!r?.name || r.total_bales == null || r.total_bales === "") continue;
+    const n = Number(r.total_bales);
+    if (Number.isFinite(n)) pastureBaleCounts[r.name] = n;
+  }
 
   const pastureFeedLogs = {};
   for (const r of (feedLogRows || [])) {
@@ -201,7 +208,7 @@ function buildResult({ animalsRows, tasksRows, gestRows, contactRows, expenseRow
 
   return {
     animals, tasks, gestations, contacts, expenses, feederPrograms,
-    loadSales, notes, pastures, pastureFeedLogs, settings, offspring,
+    loadSales, notes, pastures, pastureBaleCounts, pastureFeedLogs, settings, offspring,
   };
 }
 
@@ -344,7 +351,9 @@ export async function persistExpenses(userId, expenses) {
   const rows = expenses.map(e => ({
     id: e.id, user_id: userId, date: e.date || null, amount: e.amount ?? null,
     animal_id: e.animalId ?? null, category: e.category ?? null,
-    description: e.description ?? null, updated_at: new Date().toISOString(),
+    description: e.description ?? null,
+    vendor_payee: (e.vendorPayee || "").trim() || null,
+    updated_at: new Date().toISOString(),
     deleted_at: null,
   }));
   await syncRows('expenses', userId, rows, 'id', true);
@@ -385,9 +394,13 @@ export async function persistNotes(userId, notes) {
   await syncRows('notes', userId, rows, 'id', true);
 }
 
-export async function persistPastures(userId, pastures) {
-  const rows = pastures.map(name => ({
+export async function persistPastures(userId, pastures, baleCounts = {}) {
+  const counts = baleCounts && typeof baleCounts === "object" ? baleCounts : {};
+  const rows = (pastures || []).filter(Boolean).map(name => ({
     id: `${userId}-${name}`, user_id: userId, name,
+    total_bales: Object.prototype.hasOwnProperty.call(counts, name) && counts[name] != null
+      ? Number(counts[name])
+      : null,
     updated_at: new Date().toISOString(),
   }));
   await syncRows('pastures', userId, rows);

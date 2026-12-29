@@ -7,7 +7,6 @@ const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SVC_ROLE_KEY")!;
 
 // ---------------------------------------------------------------------------
 // Stripe webhook signature verification (HMAC-SHA256)
-// Stripe signs with: "t=<timestamp>,v1=<sig>"
 // ---------------------------------------------------------------------------
 async function verifyStripeSignature(
   payload: string,
@@ -18,7 +17,9 @@ async function verifyStripeSignature(
   const timestamp = parts["t"];
   const expectedSig = parts["v1"];
 
-  if (!timestamp || !expectedSig) throw new Error("Malformed Stripe-Signature header");
+  if (!timestamp || !expectedSig) {
+    throw new Error("Malformed Stripe-Signature header");
+  }
 
   const tolerance = 300; // 5 minutes
   if (Math.abs(Date.now() / 1000 - Number(timestamp)) > tolerance) {
@@ -33,20 +34,26 @@ async function verifyStripeSignature(
     false,
     ["sign"],
   );
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signedPayload));
+  const sig = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(signedPayload),
+  );
   const computed = Array.from(new Uint8Array(sig))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 
-  if (computed !== expectedSig) throw new Error("Stripe signature mismatch");
+  if (computed !== expectedSig) {
+    throw new Error("Stripe signature mismatch");
+  }
 }
 
 // ---------------------------------------------------------------------------
-// Retrieve the Supabase user_id from a Stripe customer's metadata
+// Get supabase user_id from Stripe customer metadata
 // ---------------------------------------------------------------------------
 async function getUserIdFromCustomer(customerId: string): Promise<string | null> {
   const res = await fetch(`https://api.stripe.com/v1/customers/${customerId}`, {
-    headers: { "Authorization": `Bearer ${STRIPE_SECRET_KEY}` },
+    headers: { Authorization: `Bearer ${STRIPE_SECRET_KEY}` },
   });
   if (!res.ok) return null;
   const customer = await res.json();
@@ -54,19 +61,23 @@ async function getUserIdFromCustomer(customerId: string): Promise<string | null>
 }
 
 // ---------------------------------------------------------------------------
-// Upsert a row in the subscriptions table
+// Safer upsert into subscriptions (explicit conflict on user_id)
 // ---------------------------------------------------------------------------
 async function upsertSubscription(data: Record<string, unknown>): Promise<void> {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/subscriptions`, {
-    method: "POST",
-    headers: {
-      "apikey": SUPABASE_SERVICE_ROLE_KEY,
-      "Authorization": `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-      "Content-Type": "application/json",
-      "Prefer": "resolution=merge-duplicates",
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/subscriptions?on_conflict=user_id`,
+    {
+      method: "POST",
+      headers: {
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        "Content-Type": "application/json",
+        Prefer: "resolution=merge-duplicates,return=minimal",
+      },
+      body: JSON.stringify(data),
     },
-    body: JSON.stringify(data),
-  });
+  );
+
   if (!res.ok) {
     const err = await res.text();
     throw new Error(`Supabase upsert failed: ${err}`);
@@ -124,9 +135,10 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
-        const subRes = await fetch(`https://api.stripe.com/v1/subscriptions/${subscriptionId}`, {
-          headers: { "Authorization": `Bearer ${STRIPE_SECRET_KEY}` },
-        });
+        const subRes = await fetch(
+          `https://api.stripe.com/v1/subscriptions/${subscriptionId}`,
+          { headers: { Authorization: `Bearer ${STRIPE_SECRET_KEY}` } },
+        );
         const subscription = subRes.ok ? await subRes.json() : null;
 
         await upsertSubscription({
@@ -137,6 +149,9 @@ Deno.serve(async (req: Request) => {
           stripe_subscription_id: subscriptionId,
           trial_ends_at: subscription?.trial_end
             ? new Date(subscription.trial_end * 1000).toISOString()
+            : null,
+          current_period_end: subscription?.current_period_end
+            ? new Date(subscription.current_period_end * 1000).toISOString()
             : null,
         });
 
@@ -150,6 +165,7 @@ Deno.serve(async (req: Request) => {
         const subscriptionId = sub["id"] as string;
         const status = sub["status"] as string;
         const periodEnd = sub["current_period_end"] as number | null;
+        const trialEnd = sub["trial_end"] as number | null;
 
         const userId = await getUserIdFromCustomer(customerId);
         if (!userId) {
@@ -157,14 +173,13 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
-        const trialEnd = sub["trial_end"] as number | null;
-
+        // Keep the real Stripe status instead of collapsing to "free"
         await upsertSubscription({
           user_id: userId,
-          plan: "pro",
+          plan: status === "active" || status === "trialing" ? "pro" : "free",
           stripe_customer_id: customerId,
           stripe_subscription_id: subscriptionId,
-          status: status === "active" || status === "trialing" ? status : "free",
+          status, // preserve real status (active, trialing, past_due, canceled, etc.)
           current_period_end: periodEnd
             ? new Date(periodEnd * 1000).toISOString()
             : null,
@@ -191,13 +206,13 @@ Deno.serve(async (req: Request) => {
           user_id: userId,
           plan: "free",
           stripe_customer_id: customerId,
-          status: "free",
+          status: "canceled",
           stripe_subscription_id: null,
           current_period_end: null,
           trial_ends_at: null,
         });
 
-        console.log("customer.subscription.deleted — reverted to free", userId);
+        console.log("customer.subscription.deleted — set to canceled", userId);
         break;
       }
 

@@ -6,7 +6,7 @@ import { Card, Btn, Input, PastureCombo, SectionTitle, Select, Textarea } from "
 const FEED_TYPES = ["Hay Bale", "Round Bale", "Square Bale", "Grain", "Supplement", "Other"];
 
 // ── Pastures ───────────────────────────────────────────────────────────────────
-export default function Pastures({ animals, setAnimals, pastures, setPastures, pastureFeedLogs = {}, setPastureFeedLogs, setExpenses, setTab, setViewingAnimal, feederPrograms, gestations, setGestations, notes, setNotes, isProUser, setShowUpgradeModal }) {
+export default function Pastures({ animals, setAnimals, pastures, setPastures, pastureBaleCounts = {}, setPastureBaleCounts, pastureFeedLogs = {}, setPastureFeedLogs, setExpenses, setTab, setViewingAnimal, feederPrograms, gestations, setGestations, notes, setNotes, isProUser, setShowUpgradeModal }) {
   const [showAddPasture, setShowAddPasture] = useState(false);
   const [newPastureName, setNewPastureName] = useState("");
   const [selectedIds, setSelectedIds] = useState([]);
@@ -29,6 +29,8 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
   const [detailPasture, setDetailPasture] = useState(null);
   const [markEmptyPasture, setMarkEmptyPasture] = useState(null);
   const [markEmptyDate, setMarkEmptyDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [trueUpPasture, setTrueUpPasture] = useState(null);
+  const [trueUpValue, setTrueUpValue] = useState("");
   const [deletePastureConfirm, setDeletePastureConfirm] = useState(null); // pasture name to delete
   const [expandedPastures, setExpandedPastures] = useState(new Set());
 
@@ -280,6 +282,35 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
     });
     setMarkEmptyPasture(null);
     setMarkEmptyDate(new Date().toISOString().split("T")[0]);
+  }
+
+  function baleCountFor(pastureName) {
+    if (!pastureName || !pastureBaleCounts) return null;
+    const n = pastureBaleCounts[pastureName];
+    if (n == null || n === "" || !Number.isFinite(Number(n))) return null;
+    return Number(n);
+  }
+
+  function openTrueUp(pastureName) {
+    const current = baleCountFor(pastureName);
+    setMarkEmptyPasture(null);
+    setTrueUpPasture(pastureName);
+    setTrueUpValue(current == null ? "" : String(current));
+  }
+
+  function submitTrueUp() {
+    if (!trueUpPasture || !setPastureBaleCounts) return;
+    const raw = (trueUpValue || "").trim();
+    if (!/^\d+$/.test(raw)) return;
+    const n = parseInt(raw, 10);
+    setPastureBaleCounts(prev => ({ ...(prev || {}), [trueUpPasture]: n }));
+    setPastures(prev => {
+      const list = prev || [];
+      if (list.some(p => pastureNameEq(p, trueUpPasture))) return list;
+      return [...list, trueUpPasture].sort((a, b) => a.localeCompare(b));
+    });
+    setTrueUpPasture(null);
+    setTrueUpValue("");
   }
 
   function openLogFeed(pastureName) {
@@ -554,7 +585,14 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
             </p>
             <div style={{ display: "flex", gap: "10px" }}>
               <Btn onClick={() => {
-                setPastures(prev => (prev || []).filter(p => p !== deletePastureConfirm));
+                const removed = deletePastureConfirm;
+                setPastures(prev => (prev || []).filter(p => p !== removed));
+                setPastureBaleCounts?.(prev => {
+                  if (!prev || prev[removed] == null) return prev;
+                  const next = { ...prev };
+                  delete next[removed];
+                  return next;
+                });
                 setDeletePastureConfirm(null);
               }}>Delete</Btn>
               <Btn variant="secondary" onClick={() => setDeletePastureConfirm(null)}>Cancel</Btn>
@@ -613,6 +651,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
           const multiMales = pastureName === "— Not assigned —" ? null : getMultipleMalesWarning(list);
           const isVirtualPasture = pastureName === "— Not assigned —";
           const feedSummary = !isVirtualPasture ? getFeedSummary(pastureName) : null;
+          const balesOnHand = !isVirtualPasture ? baleCountFor(pastureName) : null;
           const statusColor = feedSummary ? feedStatusColor(feedSummary) : null;
           const showMayNeedFeed = feedSummary && mayNeedFeedBadge(feedSummary);
           const isExpanded = expandedPastures.has(pastureName);
@@ -678,10 +717,17 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
                   {/* Feed info + buttons for real pastures */}
                   {!isVirtualPasture && (
                     <div style={{ padding: "12px 18px", borderBottom: list.length > 0 ? "1px solid var(--cream2)" : "none" }}>
-                      {feedSummary?.lastDate && (
+                      {(feedSummary?.lastDate || balesOnHand != null) && (
                         <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "8px" }}>
-                          <span style={{ fontSize: "12px", color: "var(--muted)" }}>Last feed: {feedSummary.lastDate}</span>
-                          {feedSummary.estimatedDaysRemaining != null && (
+                          {balesOnHand != null && (
+                            <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--ink2)" }}>
+                              {balesOnHand} bale{balesOnHand === 1 ? "" : "s"} on hand
+                            </span>
+                          )}
+                          {feedSummary?.lastDate && (
+                            <span style={{ fontSize: "12px", color: "var(--muted)" }}>Last feed: {feedSummary.lastDate}</span>
+                          )}
+                          {feedSummary?.estimatedDaysRemaining != null && (
                             <span style={{ fontSize: "12px", fontWeight: 600, color: statusColor === "green" ? "var(--green)" : statusColor === "yellow" ? "#b8860b" : "#c45c26" }}>
                               ~{feedSummary.estimatedDaysRemaining} day{feedSummary.estimatedDaysRemaining !== 1 ? "s" : ""} left
                             </span>
@@ -691,7 +737,8 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
                       <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
                         {[
                           { label: "🌾 Log Feed", onClick: () => openLogFeed(pastureName), disabled: false, style: {} },
-                          { label: "✓ Mark Empty", onClick: () => { setMarkEmptyPasture(pastureName); setMarkEmptyDate(new Date().toISOString().split("T")[0]); }, disabled: !feedSummary?.lastEntry || feedSummary?.lastEntry?.emptyDate != null, style: {} },
+                          { label: "True-up", onClick: () => openTrueUp(pastureName), disabled: false, style: {} },
+                          { label: "✓ Mark Empty", onClick: () => { setTrueUpPasture(null); setMarkEmptyPasture(pastureName); setMarkEmptyDate(new Date().toISOString().split("T")[0]); }, disabled: !feedSummary?.lastEntry || feedSummary?.lastEntry?.emptyDate != null, style: {} },
                           { label: "📋 Feed History", onClick: () => setDetailPasture(pastureName), disabled: false, style: {} },
                         ].map(({ label, onClick, disabled, style }) => (
                           <button key={label} type="button" onClick={onClick} disabled={disabled} style={{ fontSize: "13px", padding: "6px 12px", borderRadius: "99px", border: "1px solid var(--cream3)", background: "#fff", color: disabled ? "var(--muted)" : "var(--ink)", cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.5 : 1, fontFamily: "inherit", ...style }}>
@@ -702,6 +749,19 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
                           🗑 Delete
                         </button>
                       </div>
+                      {trueUpPasture === pastureName && (
+                        <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid var(--cream2)" }}>
+                          <div style={{ fontWeight: 600, marginBottom: "4px" }}>True-up bales</div>
+                          <p style={{ fontSize: "13px", color: "var(--muted)", marginBottom: "10px" }}>Set the bales currently on this pasture. This replaces the total on hand.</p>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "flex-end" }}>
+                            <div style={{ width: "160px", maxWidth: "100%" }}>
+                              <Input label="Bales on hand" type="number" min={0} step={1} value={trueUpValue} onChange={e => setTrueUpValue(e.target.value)} />
+                            </div>
+                            <Btn size="sm" onClick={submitTrueUp}>Save</Btn>
+                            <Btn size="sm" variant="secondary" onClick={() => { setTrueUpPasture(null); setTrueUpValue(""); }}>Cancel</Btn>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                   {/* Animal list */}
@@ -758,6 +818,11 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
                   : null;
                 return (
                   <>
+                    {baleCountFor(detailPasture) != null && (
+                      <p style={{ fontSize: "14px", fontWeight: 600, color: "var(--ink2)", marginBottom: "8px" }}>
+                        Bales on hand: {baleCountFor(detailPasture)}
+                      </p>
+                    )}
                     {avgDays != null && (
                       <p style={{ fontSize: "14px", color: "var(--muted)", marginBottom: "12px" }}>
                         This pasture averages 1 bale every {Math.round(avgDays * 10) / 10} days.

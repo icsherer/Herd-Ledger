@@ -239,14 +239,21 @@ async function syncRows(table, userId, rows, idField = 'id', softDelete = false)
     for (let i = 0; i < rows.length; i += CHUNK) {
       const chunk = rows.slice(i, i + CHUNK);
       const { error } = await supabase.from(table).upsert(chunk, { onConflict: idField });
-      if (error) { console.error(`[DB] ${table} upsert error:`, error); return; }
+      if (error) {
+        console.error(`[DB] ${table} upsert error:`, error);
+        throw error;
+      }
     }
   }
 
   // Soft-delete or hard-delete rows no longer in current state
   let existingQuery = supabase.from(table).select(idField).eq('user_id', userId);
   if (softDelete) existingQuery = existingQuery.is('deleted_at', null);
-  const { data: existing } = await existingQuery;
+  const { data: existing, error: existingErr } = await existingQuery;
+  if (existingErr) {
+    console.error(`[DB] ${table} list error:`, existingErr);
+    throw existingErr;
+  }
   const currentIds = new Set(rows.map(r => r[idField]));
   const toDelete = (existing || []).map(r => r[idField]).filter(id => !currentIds.has(id));
   if (toDelete.length > 0) {
@@ -254,11 +261,17 @@ async function syncRows(table, userId, rows, idField = 'id', softDelete = false)
       const { error: delErr } = await supabase
         .from(table).update({ deleted_at: new Date().toISOString() })
         .eq('user_id', userId).in(idField, toDelete);
-      if (delErr) console.error(`[DB] ${table} soft-delete error:`, delErr);
+      if (delErr) {
+        console.error(`[DB] ${table} soft-delete error:`, delErr);
+        throw delErr;
+      }
     } else {
       const { error: delErr } = await supabase
         .from(table).delete().eq('user_id', userId).in(idField, toDelete);
-      if (delErr) console.error(`[DB] ${table} delete error:`, delErr);
+      if (delErr) {
+        console.error(`[DB] ${table} delete error:`, delErr);
+        throw delErr;
+      }
     }
   }
 }
@@ -454,7 +467,10 @@ export async function persistSettings(userId, settings) {
     vaccination_protocols: settings.vaccinationProtocols ?? [],
     updated_at: new Date().toISOString(),
   }, { onConflict: 'user_id' });
-  if (error) console.error('[DB] user_settings upsert error:', error);
+  if (error) {
+    console.error('[DB] user_settings upsert error:', error);
+    throw error;
+  }
 }
 
 export async function saveBillOfSale(supabase, userId, data) {
@@ -481,7 +497,10 @@ export async function persistOffspring(userId, offspring) {
     { user_id: userId, key: 'offspring', data: offspring },
     { onConflict: 'user_id,key' }
   );
-  if (error) console.error('[DB] offspring upsert error:', error);
+  if (error) {
+    console.error('[DB] offspring upsert error:', error);
+    throw error;
+  }
 }
 
 // ── HAY INVENTORY ─────────────────────────────────────────────────────────────

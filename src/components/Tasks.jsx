@@ -13,6 +13,30 @@ function sourceIdFromTask(task) {
   return m ? m[1] : null;
 }
 
+function addLocalDays(isoDate, days) {
+  const [y, m, d] = String(isoDate).split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+
+function addLocalMonths(isoDate, months) {
+  const [y, m, d] = String(isoDate).split("-").map(Number);
+  const dt = new Date(y, m - 1 + months, 1);
+  const lastDay = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate();
+  dt.setDate(Math.min(d, lastDay));
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+
+function nextRecurringDueDate(dueDate, recurring) {
+  const dueSan = sanitizeDate(dueDate);
+  if (!dueSan) return null;
+  if (recurring === "Daily") return addLocalDays(dueSan, 1);
+  if (recurring === "Weekly") return addLocalDays(dueSan, 7);
+  if (recurring === "Monthly") return addLocalMonths(dueSan, 1);
+  return null;
+}
+
 export default function Tasks({ tasks, setTasks, animals, gestations, offspring, pastures, setTab }) {
   const [showAdd, setShowAdd] = useState(false);
   const todayStr = todayLocalISODate();
@@ -119,7 +143,31 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
   }
 
   function toggleComplete(task) {
-    setTasks(prev => prev.map(t => t.id === task.id ? { ...t, completed: !t.completed, completedAt: !t.completed ? new Date().toISOString() : undefined } : t));
+    setTasks(prev => {
+      const completing = !task.completed;
+      let next = (prev || []).map(t => t.id === task.id ? { ...t, completed: completing, completedAt: completing ? new Date().toISOString() : undefined } : t);
+      if (completing) {
+        const nextDue = nextRecurringDueDate(task.dueDate, task.recurring);
+        if (nextDue) {
+          const nextId = `recur-${task.id}-${nextDue}`;
+          if (!next.some(t => t.id === nextId)) {
+            next = [...next, {
+              id: nextId,
+              name: task.name,
+              dueDate: nextDue,
+              dueTime: task.dueTime,
+              category: task.category,
+              priority: task.priority,
+              animalId: task.animalId,
+              pastureName: task.pastureName,
+              recurring: task.recurring,
+              completed: false,
+            }];
+          }
+        }
+      }
+      return next;
+    });
   }
 
   function deleteTask(id) {

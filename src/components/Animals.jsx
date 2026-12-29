@@ -24,7 +24,7 @@ import { Card, Badge, Btn, Input, Select, Textarea, PastureCombo, SectionTitle }
 import ContactPicker from "./ContactPicker.jsx";
 import AnimalCostCard from "./AnimalCostCard.jsx";
 import { supabase } from "../supabase";
-import { sanitizeDate, sanitizeBirthDate, isValidDate, fixBreedingDueTwoDigitYear, DATE_WARN_INVALID, todayLocalISODate } from "../lib/dateUtils.js";
+import { sanitizeDate, sanitizeBirthDate, isValidDate, fixBreedingDueTwoDigitYear, DATE_WARN_INVALID, todayLocalISODate, localISODatePlusDays } from "../lib/dateUtils.js";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 
 const EMPTY_BREEDING_FORM = {
@@ -438,7 +438,7 @@ export function RegisterAnimalForm({
     if (currentPasture?.trim() && PASTURE_SPECIES.includes(form.species)) {
       const canonical = getCanonicalPastureNames(animals, pastures);
       const resolved = resolvePastureName(currentPasture.trim(), canonical);
-      const dateMovedIn = new Date().toISOString().split("T")[0];
+      const dateMovedIn = todayLocalISODate();
       const movementId = Date.now().toString() + "-" + newAnimal.id;
       newAnimal.movements = [{ pastureName: resolved, dateMovedIn, movementId }];
       if (setNotes) {
@@ -1401,8 +1401,8 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
     setProfileCourtingForm({ animalId: null, courtingDate: "", notes: "" });
   }
 
-  const todayStrForHeat = new Date().toISOString().split("T")[0];
-  const todayPlus7ForHeat = (() => { const d = new Date(); d.setDate(d.getDate() + 7); return d.toISOString().split("T")[0]; })();
+  const todayStrForHeat = todayLocalISODate();
+  const todayPlus7ForHeat = localISODatePlusDays(7);
   const heatDueNext7Ids = new Set(
     (filterHeatDue ? (animals || []) : []).filter(a => {
       if (!isFemale(a)) return false;
@@ -2636,7 +2636,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
               ...x,
               heatCycles: (x.heatCycles || []).map(hc =>
                 hc.id === h.id
-                  ? { ...hc, confirmed: true, confirmedDate: new Date().toISOString().split("T")[0], linkedGestationId: recordId }
+                  ? { ...hc, confirmed: true, confirmedDate: todayLocalISODate(), linkedGestationId: recordId }
                   : hc
               ),
             }
@@ -2807,7 +2807,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
               {a.species === "Horse" && (() => {
                 const docs = a.documents || [];
                 const coggins = docs.find(d => d.documentType === "Coggins Test");
-                const today = new Date().toISOString().split("T")[0];
+                const today = todayLocalISODate();
                 const expired = coggins?.expirationDate && coggins.expirationDate < today;
                 const missing = !coggins;
                 if (missing || expired) {
@@ -3145,7 +3145,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                           setViewing(updated);
                           if (setExpenses) {
                             if (costNum != null && costNum > 0) {
-                              const suppDate = suppDateVal || new Date().toISOString().split("T")[0];
+                              const suppDate = suppDateVal || todayLocalISODate();
                               const description = `Supplement — ${getAnimalName(a)} — ${rec.name || "Supplements"}`;
                               const newExp = { id: expenseId, date: suppDate, category: HORSE_HEALTH_EXPENSE_CATEGORY.supplement, amount: costNum, description, animalId: a.id };
                               setExpenses(prev => { const list = prev || []; const idx = list.findIndex(e => e.id === expenseId); if (idx >= 0) return list.map((e, i) => i === idx ? newExp : e); return [...list, newExp]; });
@@ -3377,7 +3377,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                   const adg = (fp.adg != null && fp.adg > 0) ? fp.adg : getADGDefault(a.species);
                   const lbsToGo = (targetWeight != null && currentWeight != null && targetWeight > currentWeight) ? targetWeight - currentWeight : 0;
                   const estimatedDaysToFinish = (lbsToGo > 0 && adg > 0) ? Math.max(0, Math.ceil(lbsToGo / adg)) : null;
-                  const estimatedFinishDate = estimatedDaysToFinish != null ? (() => { const d = new Date(); d.setDate(d.getDate() + estimatedDaysToFinish); return d.toISOString().split("T")[0]; })() : null;
+                  const estimatedFinishDate = estimatedDaysToFinish != null ? localISODatePlusDays(estimatedDaysToFinish) : null;
                   const daysRemaining = estimatedDaysToFinish != null ? Math.max(0, estimatedDaysToFinish - daysOnFeed) : null;
                   const progressPct = (estimatedDaysToFinish != null && estimatedDaysToFinish > 0) ? Math.min(100, (daysOnFeed / estimatedDaysToFinish) * 100) : 0;
                   return (
@@ -3688,9 +3688,9 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
               {(a.documents || []).length > 0 && (
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "12px" }}>
                   {(a.documents || []).map(doc => {
-                    const today = new Date().toISOString().split("T")[0];
+                    const today = todayLocalISODate();
                     const isExpired = doc.expirationDate && doc.expirationDate < today;
-                    const expiringSoon = doc.expirationDate && !isExpired && (() => { const d = new Date(doc.expirationDate); d.setDate(d.getDate() - 30); return d.toISOString().split("T")[0] <= today; })();
+                    const expiringSoon = doc.expirationDate && !isExpired && (() => { const d = new Date(doc.expirationDate + "T12:00:00"); d.setDate(d.getDate() - 30); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` <= today; })();
                     return (
                       <div key={doc.id} style={{ padding: "14px", borderRadius: "var(--radius)", background: "var(--cream)", border: "1px solid var(--cream3)", cursor: "pointer" }} onClick={() => setDocumentPreview(doc)}>
                         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "8px", marginBottom: "8px" }}>
@@ -4142,7 +4142,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                               </div>
                             ) : (
                               <div style={{ marginTop: "8px" }}>
-                                <Btn size="sm" variant="ghost" style={{ fontSize: "12px", padding: "4px 10px" }} onClick={() => setProfileCourtingForm({ animalId: a.id, courtingDate: new Date().toISOString().split("T")[0], notes: "" })}>Log Courting</Btn>
+                                <Btn size="sm" variant="ghost" style={{ fontSize: "12px", padding: "4px 10px" }} onClick={() => setProfileCourtingForm({ animalId: a.id, courtingDate: todayLocalISODate(), notes: "" })}>Log Courting</Btn>
                               </div>
                             )
                           )}
@@ -4344,7 +4344,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                     {!showHeatForm ? (
                       <div style={{ marginBottom: "12px" }}>
                         <Btn size="sm" variant="secondary" onClick={() => {
-                          setHeatForm({ observedDate: new Date().toISOString().split("T")[0], intensity: "Moderate", notes: "", breedingType: "Natural Service", semenName: "", semenCost: "", sireId: "" });
+                          setHeatForm({ observedDate: todayLocalISODate(), intensity: "Moderate", notes: "", breedingType: "Natural Service", semenName: "", semenCost: "", sireId: "" });
                           setShowHeatForm(true);
                         }}>Log Heat</Btn>
                       </div>
@@ -5868,7 +5868,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                   This will create a gestation record (exposure window) for each eligible female. Males, castrated animals, and already bred females are excluded.
                 </p>
                 <div style={{ display: "flex", gap: "10px" }}>
-                  <Btn onClick={() => { setRunningWithBullStep("form"); const today = new Date().toISOString().split("T")[0]; setRunningWithBullForm({ startDate: today, endDate: "" }); }}>Yes</Btn>
+                  <Btn onClick={() => { setRunningWithBullStep("form"); const today = todayLocalISODate(); setRunningWithBullForm({ startDate: today, endDate: "" }); }}>Yes</Btn>
                   <Btn variant="secondary" onClick={() => {
                     const rev = runningWithBullPrompt.revertMove;
                     if (rev) {

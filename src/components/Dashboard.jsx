@@ -1,13 +1,14 @@
 import { TIPS, SPECIES, DEFAULT_TAB_VISIBILITY, PASTURE_SPECIES } from "../lib/constants.js";
 import { getExpectedWeaningDate, getAnimalName, daysUntilDue, fmtDueRange, formatGestationDaysRemaining, progress, breedingDateForProgress, formatCompactDollar, getNextExpectedHeatDate, isFemale } from "../lib/helpers.js";
 import { Card, Badge, ProgressBar } from "./ui.jsx";
+import { todayLocalISODate, localISODatePlusDays } from "../lib/dateUtils.js";
 
 export default function Dashboard({ animals, gestations, offspring, moon, season, user, setTab, setAnimalsSearch, setAnimalsFilterHeatDue, expenses, tasks, settings, loadDone, setHighlightGestationId, setViewingAnimal }) {
   const today = new Date();
   const tip = TIPS[season][today.getDate() % TIPS[season].length];
   const currentYear = today.getFullYear();
   const currentMonth = today.getMonth();
-  const todayStr = today.toISOString().split("T")[0];
+  const todayStr = todayLocalISODate();
   const upcomingTasks = (tasks || [])
     .filter(t => !t.completed && t.dueDate && t.dueDate >= todayStr)
     .sort((a, b) => (a.dueDate !== b.dueDate ? a.dueDate.localeCompare(b.dueDate) : (a.dueTime || "").localeCompare(b.dueTime || "")))
@@ -42,10 +43,8 @@ export default function Dashboard({ animals, gestations, offspring, moon, season
   const expensesThisMonth = (expenses || []).filter(e => isCurrentMonth(e.date)).reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
 
   // Next weaning: animals (not weaned) with expected weaning date within next 7 days (today through today+7)
-  const todayStrDash = today.toISOString().split("T")[0];
-  const todayPlus7 = new Date(today);
-  todayPlus7.setDate(todayPlus7.getDate() + 7);
-  const todayPlus7Str = todayPlus7.toISOString().split("T")[0];
+  const todayStrDash = todayLocalISODate();
+  const todayPlus7Str = localISODatePlusDays(7);
   const nextWeaningCount = (animals || [])
     .filter(a => !a.deceased && !a.butchered && !a.sale && !a.weaningDate)
     .filter(a => {
@@ -63,8 +62,8 @@ export default function Dashboard({ animals, gestations, offspring, moon, season
     return next && next >= todayStrDash && next <= todayPlus7Str;
   });
 
-  // Overdue: only if dueDateEnd is strictly less than today (YYYY-MM-DD). Today = new Date().toISOString().split('T')[0].
-  const todayYYYYMMDD = new Date().toISOString().split("T")[0];
+  // Overdue: only if dueDateEnd is strictly less than today (YYYY-MM-DD, local calendar date).
+  const todayYYYYMMDD = todayLocalISODate();
   const toDateOnly = (dateStr) => (dateStr && typeof dateStr === "string") ? String(dateStr).trim().split("T")[0].split(" ")[0] : "";
   const isGestationOverdue = (g) => {
     const d = daysUntilDue(g);

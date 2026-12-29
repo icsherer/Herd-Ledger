@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { getAnimalName, fmt } from "../lib/helpers.js";
+import { localISODateFromValue } from "../lib/dateUtils.js";
 import { Card, Btn, Input, SectionTitle, Select, Textarea } from "./ui.jsx";
 
 export default function Notes({ notes, setNotes, user, animals = [] }) {
@@ -71,8 +72,8 @@ export default function Notes({ notes, setNotes, user, animals = [] }) {
 
   // Sort by date desc, tiebreak by createdAt or id desc
   const sortedNotes = [...filteredNotes].sort((a, b) => {
-    const da = (a.date || "").slice(0, 10);
-    const db = (b.date || "").slice(0, 10);
+    const da = localISODateFromValue(a.date);
+    const db = localISODateFromValue(b.date);
     if (db !== da) return db.localeCompare(da);
     const ca = a.createdAt || a.date || a.id;
     const cb = b.createdAt || b.date || b.id;
@@ -83,7 +84,7 @@ export default function Notes({ notes, setNotes, user, animals = [] }) {
   const groups = [];
   const seen = {};
   for (const n of sortedNotes) {
-    const dateKey = (n.date || "").slice(0, 10);
+    const dateKey = localISODateFromValue(n.date);
     if (!seen[dateKey]) {
       seen[dateKey] = true;
       groups.push({ dateKey, entries: [] });
@@ -175,7 +176,7 @@ export default function Notes({ notes, setNotes, user, animals = [] }) {
                             <div style={{ fontFamily: "'Playfair Display'", fontSize: "17px", fontWeight: 600 }}>{n.title}</div>
                             <div style={{ display: "flex", alignItems: "center", gap: "12px", flexShrink: 0 }}>
                               {n.movementId && <span style={{ fontSize: "11px", fontWeight: 600, color: "var(--green)", background: "rgba(46,99,71,0.12)", padding: "2px 8px", borderRadius: "4px" }}>Movement</span>}
-                              <span style={{ fontSize: "12px", color: "var(--muted)" }}>{fmt(n.date.split("T")[0])}</span>
+                              <span style={{ fontSize: "12px", color: "var(--muted)" }}>{fmt(localISODateFromValue(n.date))}</span>
                               <Btn size="sm" variant="ghost" onClick={() => startEdit(n)}>Edit</Btn>
                               <Btn size="sm" variant="ghost" onClick={() => deleteNote(n.id)}>×</Btn>
                             </div>

@@ -2,9 +2,10 @@ import { useState } from "react";
 import { getExpectedWeaningDate, getAnimalName, fmt, getAgeInMonths } from "../lib/helpers.js";
 import { SPECIES } from "../lib/constants.js";
 import { Card, Btn, SectionTitle } from "./ui.jsx";
+import { todayLocalISODate } from "../lib/dateUtils.js";
 
 export default function Weaning({ animals, setAnimals, offspring, setOffspring, setViewingAnimal, setTab }) {
-  const todayStr = new Date().toISOString().split("T")[0];
+  const todayStr = todayLocalISODate();
   const [weanConfirm, setWeanConfirm] = useState(null);
 
   const activeAnimals = (animals || []).filter(a => !a.deceased && !a.sale && !a.cull);

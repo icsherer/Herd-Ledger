@@ -14,3 +14,36 @@ The React Compiler is not enabled on this template because of its impact on dev 
 ## Expanding the ESLint configuration
 
 If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+
+## Android release build
+
+Release signing uses an uncommitted upload key. Keep `*.jks`, `*.keystore`, and `android/keystore.properties` out of git.
+
+Provide the key in one of these ways:
+
+1. Copy `android/keystore.properties.example` to `android/keystore.properties` and fill in the real values:
+   - `storeFile`
+   - `storePassword`
+   - `keyAlias`
+   - `keyPassword`
+
+   Relative `storeFile` paths are resolved from the `android/` directory.
+
+2. Or set these environment variables:
+   - `HERD_LEDGER_KEYSTORE_PATH`
+   - `HERD_LEDGER_KEYSTORE_PASSWORD`
+   - `HERD_LEDGER_KEY_ALIAS`
+   - `HERD_LEDGER_KEY_PASSWORD`
+
+`android/keystore.properties` takes precedence over the environment variables. If neither source is present, debug builds and unsigned release builds still work.
+
+To produce a signed Play bundle:
+
+```bash
+npm run build
+npx cap sync android
+cd android
+./gradlew bundleRelease
+```
+
+The bundle is written to `android/app/build/outputs/bundle/release/app-release.aab`.

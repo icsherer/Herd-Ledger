@@ -1,5 +1,42 @@
 apply plugin: 'com.android.application'
 
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { stream ->
+        keystoreProperties.load(stream)
+    }
+}
+
+def signingValue = { String propertyKey, String envKey ->
+    def fromFile = keystoreProperties.getProperty(propertyKey)
+    if (fromFile != null && !fromFile.trim().isEmpty()) {
+        return fromFile.trim()
+    }
+    def fromEnv = System.getenv(envKey)
+    if (fromEnv != null && !fromEnv.trim().isEmpty()) {
+        return fromEnv.trim()
+    }
+    return null
+}
+
+def releaseStoreFilePath = signingValue('storeFile', 'HERD_LEDGER_KEYSTORE_PATH')
+def releaseStorePassword = signingValue('storePassword', 'HERD_LEDGER_KEYSTORE_PASSWORD')
+def releaseKeyAlias = signingValue('keyAlias', 'HERD_LEDGER_KEY_ALIAS')
+def releaseKeyPassword = signingValue('keyPassword', 'HERD_LEDGER_KEY_PASSWORD')
+
+def releaseStoreFile = null
+if (releaseStoreFilePath != null) {
+    def candidate = new File(releaseStoreFilePath)
+    releaseStoreFile = candidate.isAbsolute() ? candidate : rootProject.file(releaseStoreFilePath)
+}
+
+def hasReleaseSigning = releaseStoreFile != null &&
+        releaseStoreFile.exists() &&
+        releaseStorePassword &&
+        releaseKeyAlias &&
+        releaseKeyPassword
+
 android {
     namespace = "app.herdledger.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -16,10 +53,23 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile releaseStoreFile
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

@@ -729,6 +729,9 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
   const search = searchProp !== undefined ? searchProp : searchLocal;
   const setSearch = setSearchProp !== undefined ? setSearchProp : setSearchLocal;
   const [showOffspringForm, setShowOffspringForm] = useState(false);
+  const [deliveringGestationId, setDeliveringGestationId] = useState(null);
+  const offspringFormRef = useRef(null);
+  const deliveryAnimalIdRef = useRef(null);
   const [editingOffspringId, setEditingOffspringId] = useState(null);
   const [linkExistingAnimalId, setLinkExistingAnimalId] = useState(null);
   const [addCalfMode, setAddCalfMode] = useState("register"); // "link" | "register"
@@ -1340,6 +1343,22 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
     return () => cancelAnimationFrame(frame);
   }, [editingBreedingId, showBreedingForm, viewingAnimal?.id]);
 
+  useEffect(() => {
+    if (!showOffspringForm || !deliveringGestationId) return;
+    const frame = requestAnimationFrame(() => {
+      offspringFormRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [showOffspringForm, deliveringGestationId, viewingAnimal?.id]);
+
+  useEffect(() => {
+    if (!deliveringGestationId) return;
+    if (deliveryAnimalIdRef.current && deliveryAnimalIdRef.current !== viewingAnimal?.id) {
+      setDeliveringGestationId(null);
+      setShowOffspringForm(false);
+    }
+  }, [viewingAnimal?.id, deliveringGestationId]);
+
   function removeGestationFromProfile(id) {
     const g = (gestations || []).find(x => x.id === id);
     setGestations(p => (p ?? []).filter(gr => gr.id !== id));
@@ -1523,10 +1542,33 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
           stillborn: false,
         }],
       }));
+      if (deliveringGestationId) {
+        const targeted = (gestations || []).find(g => g.id === deliveringGestationId && g.animalId === a.id && g.status !== "Delivered");
+        if (targeted) {
+          const birthWeight = existing.birthWeight != null && existing.birthWeight !== "" && !Number.isNaN(Number(existing.birthWeight))
+            ? Number(existing.birthWeight)
+            : undefined;
+          setGestations(prev => prev.map(gr => gr.id === targeted.id ? {
+            ...gr,
+            status: "Delivered",
+            deliveredAt: sanitizeBirthDate(existing.dob) || todayLocalISODate(),
+            calf: {
+              name: existing.name || undefined,
+              tag: existing.tag || undefined,
+              sex: existing.sex || undefined,
+              birthWeight,
+              stillborn: false,
+              recordedAt: new Date().toISOString(),
+              animalId: existing.id,
+            },
+          } : gr));
+        }
+      }
       setShowOffspringForm(false);
       setLinkExistingAnimalId(null);
       setAddCalfMode("register");
       setLinkExistingSearch("");
+      setDeliveringGestationId(null);
     }
 
     function deleteOffspring(offspringId) {
@@ -1568,11 +1610,22 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
         createdAt: isEdit ? (offspringForMother.find(c => c.id === editingOffspringId)?.createdAt) : new Date().toISOString(),
         ...(motherSpecies === "Horse" && { sireId: foalSireId, sireName: foalSireName, markings: (offspringForm.markings || "").trim() || undefined }),
       };
+      if (!isEdit && !stillborn) {
+        const activeCount = (animals || []).filter(an => !(an.sale && an.sale.dateSold) && !an.butchered && !an.deceased && !an.transfer).length;
+        if (!isProUser && activeCount >= 20) { setShowUpgradeModal?.(true); return; }
+      }
       const prevRec = isEdit ? offspringForMother.find(c => c.id === editingOffspringId) : null;
       const activeForMother = gestations.filter(g => g.animalId === a.id && g.status !== "Delivered");
-      const matchingGestation = rec.dob ? activeForMother.find(g => birthDateWithinGestationWindow(rec.dob, g)) : null;
+      const targetedGestation = deliveringGestationId
+        ? activeForMother.find(g => g.id === deliveringGestationId)
+        : null;
+      const matchingGestation = targetedGestation
+        || (rec.dob ? activeForMother.find(g => birthDateWithinGestationWindow(rec.dob, g)) : null);
       const existingAnimal = isEdit ? animals.find(an => an.id === editingOffspringId) : null;
-      const sireIdFromGestation = matchingGestation?.sireAnimalId ?? (existingAnimal?.sireId ?? (motherSpecies === "Horse" ? foalSireId : undefined));
+      const usableSireId = (id) => (id && id !== "unknown" ? id : undefined);
+      const sireIdFromGestation = usableSireId(matchingGestation?.sireAnimalId)
+        ?? usableSireId(existingAnimal?.sireId)
+        ?? (motherSpecies === "Horse" ? foalSireId : undefined);
       if (isEdit && prevRec && !prevRec.stillborn && stillborn) {
         setAnimals(prev => prev.filter(an => an.id !== editingOffspringId));
       }
@@ -1602,18 +1655,18 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
           damId: a.id,
           damName: getAnimalName(a),
           sireId: sireIdFromGestation,
-          sireName: sireIdFromGestation ? getAnimalName((animals || []).find(x => x.id === sireIdFromGestation)) : foalSireName,
+          sireName: sireIdFromGestation
+            ? getAnimalName((animals || []).find(x => x.id === sireIdFromGestation))
+            : (foalSireName || (matchingGestation?.sire && matchingGestation.sire !== "Unknown" ? matchingGestation.sire : undefined)),
           ...(motherSpecies === "Horse" && { markings: rec.markings }),
         };
         if (isEdit) {
           setAnimals(prev => prev.map(an => an.id === editingOffspringId ? { ...an, ...updatedAnimal } : an));
         } else {
-          const activeCount = (animals || []).filter(a => !(a.sale && a.sale.dateSold) && !a.butchered && !a.deceased && !a.transfer).length;
-          if (!isProUser && activeCount >= 20) { setShowUpgradeModal?.(true); return; }
           setAnimals(prev => [...prev, updatedAnimal]);
         }
       }
-      if (rec.dob) {
+      if (matchingGestation || rec.dob) {
         const calfWeaningDate = motherSpecies === "Horse" ? undefined : (() => { const m = getAgeInMonths(dobOff); if (m != null && m >= 12) return undefined; return weanSan || undefined; })();
         const calfData = {
           name: offspringForm.name || undefined,
@@ -1625,15 +1678,13 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
           recordedAt: new Date().toISOString(),
           ...(!stillborn && { animalId: rec.id }),
         };
-        const activeForMother = gestations.filter(g => g.animalId === a.id && g.status !== "Delivered");
-        const matching = activeForMother.find(g => birthDateWithinGestationWindow(rec.dob, g));
-        if (matching) {
+        if (matchingGestation) {
           setGestations(prev => prev.map(gr =>
-            gr.id === matching.id
-              ? { ...gr, status: "Delivered", deliveredAt: rec.dob, calf: calfData }
+            gr.id === matchingGestation.id
+              ? { ...gr, status: "Delivered", deliveredAt: rec.dob || todayLocalISODate(), calf: calfData }
               : gr
           ));
-        } else if (activeForMother.length === 0) {
+        } else if (activeForMother.length === 0 && rec.dob) {
           const gestationDays = SPECIES[a.species]?.days ?? 283;
           const breedingDate = breedingDateFromDelivery(rec.dob, gestationDays);
           const newGestation = {
@@ -1652,6 +1703,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
       }
       setShowOffspringForm(false);
       setEditingOffspringId(null);
+      setDeliveringGestationId(null);
       setOffspringForm({
         name: "",
         tag: "",
@@ -1668,6 +1720,231 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
         sireName: "",
         markings: "",
       });
+    }
+
+    function renderOffspringForm() {
+      return (
+        <div ref={offspringFormRef}>
+                  <Card className="hl-offspring-form-card" style={{ padding: "18px 20px", marginTop: "14px", borderLeft: "3px solid var(--brass)", overflow: "hidden", boxSizing: "border-box", maxWidth: "100%" }}>
+                    <div style={{ fontFamily: "'Playfair Display'", fontSize: "16px", fontWeight: 600, marginBottom: "12px" }}>
+                      {editingOffspringId ? `Edit ${getOffspringTerm(a.species)}` : (deliveringGestationId ? `Record Delivery` : `Add ${getOffspringTerm(a.species)}`)}
+                    </div>
+                    {deliveringGestationId && !editingOffspringId && (
+                      <p style={{ fontSize: "13px", color: "var(--muted)", marginTop: "-6px", marginBottom: "12px" }}>
+                        Dam: <strong>{getAnimalName(a)}</strong>
+                        {offspringForm.sireName ? <> · Sire: <strong>{offspringForm.sireName}</strong></> : null}
+                        . Birth date is set to today. Saving marks this breeding record delivered and adds the {getOffspringTerm(a.species).toLowerCase()} to the herd.
+                      </p>
+                    )}
+                    {!editingOffspringId && (
+                      <div style={{ display: "flex", gap: "8px", marginBottom: "16px", flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          onClick={() => setAddCalfMode("link")}
+                          style={{
+                            padding: "10px 16px",
+                            borderRadius: "var(--radius)",
+                            border: addCalfMode === "link" ? "2px solid var(--brass)" : "1px solid var(--cream2)",
+                            background: addCalfMode === "link" ? "rgba(180, 140, 80, 0.12)" : "var(--cream)",
+                            fontWeight: 600,
+                            fontSize: "14px",
+                            color: addCalfMode === "link" ? "var(--ink2)" : "var(--muted)",
+                            cursor: "pointer",
+                          }}
+                        >
+                          {a.species === "Horse" ? "Link Existing Horse" : "Link Existing Animal"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAddCalfMode("register")}
+                          style={{
+                            padding: "10px 16px",
+                            borderRadius: "var(--radius)",
+                            border: addCalfMode === "register" ? "2px solid var(--brass)" : "1px solid var(--cream2)",
+                            background: addCalfMode === "register" ? "rgba(180, 140, 80, 0.12)" : "var(--cream)",
+                            fontWeight: 600,
+                            fontSize: "14px",
+                            color: addCalfMode === "register" ? "var(--ink2)" : "var(--muted)",
+                            cursor: "pointer",
+                          }}
+                        >
+                          {a.species === "Horse" ? "Register New Foal" : "Register New Calf"}
+                        </button>
+                      </div>
+                    )}
+                    {!editingOffspringId && addCalfMode === "link" && (
+                      <div style={{ marginBottom: "14px" }}>
+                        <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "var(--muted)", marginBottom: "6px" }}>{`Choose a ${getOffspringTerm(a.species).toLowerCase()} with no dam (under 12 months or sex term contains "${getOffspringTerm(a.species)}")`}</label>
+                        <Input
+                          placeholder="Search by name, tag, or species..."
+                          value={linkExistingSearch}
+                          onChange={e => setLinkExistingSearch(e.target.value)}
+                          style={{ marginBottom: "8px" }}
+                        />
+                        <select
+                          value={linkExistingAnimalId || ""}
+                          onChange={e => setLinkExistingAnimalId(e.target.value || null)}
+                          style={{ width: "100%", padding: "10px 12px", borderRadius: "var(--radius)", border: "1px solid var(--cream2)", fontSize: "14px" }}
+                        >
+                          <option value="">— Select animal —</option>
+                          {linkableFiltered.map(an => (
+                            <option key={an.id} value={an.id}>{getAnimalName(an)}{an.tag ? ` #${an.tag}` : ""} · {an.species}</option>
+                          ))}
+                        </select>
+                        {linkableFiltered.length === 0 && linkableAnimals.length > 0 && (
+                          <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "6px" }}>No matches. Try a different search.</p>
+                        )}
+                        {linkableAnimals.length === 0 && (
+                          <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "6px" }}>No eligible {getOffspringTerm(a.species).toLowerCase() === "calf" ? "calves" : getOffspringTerm(a.species).toLowerCase() + "s"} (same species, no dam, under 12 months or sex term contains "{getOffspringTerm(a.species)}").</p>
+                        )}
+                        {linkExistingAnimalId && (
+                          <Btn size="sm" onClick={() => linkExistingAsOffspring(linkExistingAnimalId)} style={{ marginTop: "10px" }}>
+                            Link as offspring
+                          </Btn>
+                        )}
+                      </div>
+                    )}
+                    {((!editingOffspringId && addCalfMode === "register") || editingOffspringId) && (
+                    <>
+                    <div className="hl-form-grid-3 hl-offspring-form-grid" style={{ marginBottom: "12px", minWidth: 0, width: "100%" }}>
+                      <Input
+                        label={`${getOffspringTerm(a.species)} Name`}
+                        value={offspringForm.name}
+                        onChange={e => setOffspringForm(p => ({ ...p, name: e.target.value }))}
+                        placeholder="e.g. Bessie Jr"
+                      />
+                      <Input
+                        label="Tag / ID"
+                        value={offspringForm.tag}
+                        onChange={e => setOffspringForm(p => ({ ...p, tag: e.target.value }))}
+                        placeholder="e.g. 2043"
+                      />
+                      <Input
+                        label="Breed"
+                        value={offspringForm.breed}
+                        onChange={e => setOffspringForm(p => ({ ...p, breed: e.target.value }))}
+                        placeholder={a.breed || "e.g. Angus"}
+                      />
+                      <div style={{ borderLeft: (offspringForm.sex || getOffspringDefaultSex(a.species)) === getOffspringDefaultSex(a.species) ? "4px solid var(--brass)" : "4px solid transparent", borderRadius: "var(--radius)", paddingLeft: "4px", marginLeft: "-4px" }}>
+                        <Select
+                          label="Sex (default is pre-selected)"
+                          value={offspringForm.sex || getOffspringDefaultSex(a.species)}
+                          onChange={e => setOffspringForm(p => ({ ...p, sex: e.target.value }))}
+                        >
+                          {(getOffspringSexOptions(a.species) || []).map(opt => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </Select>
+                      </div>
+                      <div>
+                        <span style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.6px", marginBottom: "5px" }}>Species</span>
+                        <span style={{ display: "block", fontSize: "14px", color: "var(--ink2)", padding: "9px 0" }}>{a.species || "—"}</span>
+                      </div>
+                      <Input
+                        label="Birth Weight (lbs)"
+                        type="number"
+                        value={offspringForm.birthWeight}
+                        onChange={e => setOffspringForm(p => ({ ...p, birthWeight: e.target.value }))}
+                        placeholder="e.g. 85"
+                      />
+                      <Input
+                        label="Color"
+                        value={offspringForm.color || ""}
+                        onChange={e => setOffspringForm(p => ({ ...p, color: e.target.value }))}
+                        placeholder={a.species === "Horse" ? "e.g. Bay, Chestnut, Gray" : "e.g. Black, Red, Roan"}
+                      />
+                      <DateInputWithValidation
+                        label="Birthday"
+                        birthDate
+                        value={offspringForm.dob}
+                        onValueChange={v => setOffspringForm(p => ({ ...p, dob: v }))}
+                      />
+                      {a.species !== "Horse" && (!editingOffspringId || getAgeInMonths(offspringForm.dob) == null || getAgeInMonths(offspringForm.dob) < 12) && (
+                      <DateInputWithValidation
+                        label="Target Weaning Date"
+                        value={offspringForm.weaningDate}
+                        onValueChange={v => setOffspringForm(p => ({ ...p, weaningDate: v }))}
+                      />
+                      )}
+                      {a.species === "Horse" && (
+                        <>
+                          <div>
+                            <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.6px", marginBottom: "5px" }}>Sire</label>
+                            <Select
+                              value={offspringForm.sireId ?? ""}
+                              onChange={e => setOffspringForm(p => ({ ...p, sireId: e.target.value || "", sireName: e.target.value === "outside" ? p.sireName : "" }))}
+                              style={{ width: "100%" }}
+                            >
+                              <option value="">— Select sire —</option>
+                              {(getSireDropdownMalesForSpecies(animals, "Horse") || []).map(st => (
+                                <option key={st.id} value={st.id}>{getAnimalName(st)}{st.tag ? ` #${st.tag}` : ""}</option>
+                              ))}
+                              <option value="outside">Outside stallion (not in herd)</option>
+                            </Select>
+                            {offspringForm.sireId === "outside" && (
+                              <Input
+                                placeholder="Stallion name"
+                                value={offspringForm.sireName || ""}
+                                onChange={e => setOffspringForm(p => ({ ...p, sireName: e.target.value }))}
+                                style={{ marginTop: "8px" }}
+                              />
+                            )}
+                          </div>
+                          <Input
+                            label="Markings"
+                            value={offspringForm.markings || ""}
+                            onChange={e => setOffspringForm(p => ({ ...p, markings: e.target.value }))}
+                            placeholder="e.g. Star, sock LF"
+                          />
+                        </>
+                      )}
+                      <TagColorSwatches value={offspringForm.tagColor} onChange={v => setOffspringForm(p => ({ ...p, tagColor: v }))} />
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "4px" }}>
+                        <input
+                          type="checkbox"
+                          id="offspring-stillborn"
+                          checked={!!offspringForm.stillborn}
+                          onChange={e => setOffspringForm(p => ({ ...p, stillborn: e.target.checked }))}
+                          style={{ width: "18px", height: "18px", accentColor: "var(--green)" }}
+                        />
+                        <label htmlFor="offspring-stillborn" style={{ fontSize: "14px", color: "var(--ink2)", cursor: "pointer" }}>Stillborn</label>
+                      </div>
+                    </div>
+                    <div className="hl-card-actions" style={{ display: "flex", gap: "10px", marginTop: "8px" }}>
+                      <Btn size="sm" onClick={saveOffspring}>{editingOffspringId ? "Save Changes" : (deliveringGestationId ? "Save Delivery" : "Save Offspring")}</Btn>
+                      <Btn
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setShowOffspringForm(false);
+                          setEditingOffspringId(null);
+                          setDeliveringGestationId(null);
+                          setOffspringForm({
+                            name: "",
+                            tag: "",
+                            breed: "",
+                            tagColor: "",
+                            sex: getOffspringDefaultSex(a.species),
+                            species: a.species,
+                            birthWeight: "",
+                            color: "",
+                            dob: "",
+                            weaningDate: "",
+                            stillborn: false,
+                            sireId: "",
+                            sireName: "",
+                            markings: "",
+                          });
+                        }}
+                      >
+                        Cancel
+                      </Btn>
+                    </div>
+                    </>
+                    )}
+                  </Card>
+                  </div>
+      );
     }
 
     function saveCastration() {
@@ -3873,6 +4150,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                       );
                     })()}
                     {!showBreedingForm ? (
+                      <>
                       <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
                         <Btn size="sm" variant="secondary" onClick={() => {
                       const damGestations = (gestations || []).filter(g => g.animalId === a.id).sort((x, y) => (y.breedingDate || "").localeCompare(x.breedingDate || ""));
@@ -3892,15 +4170,45 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                       setShowBreedingForm(true);
                     }}>Log Breeding</Btn>
                         {(() => {
-                          const activeGest = (gestations || []).find(g => g.animalId === a.id && g.status !== "Delivered");
-                          if (!activeGest || !setTab || !setDeliveryGestureId) return null;
+                          const activeGest = (gestations || [])
+                            .filter(g => g.animalId === a.id && g.status !== "Delivered")
+                            .sort((x, y) => (y.breedingDate || "").localeCompare(x.breedingDate || ""))[0];
+                          if (!activeGest) return null;
                           return (
-                            <Btn size="sm" variant="primary" onClick={() => { setTab("gestation"); setDeliveryGestureId(activeGest.id); }}>
+                            <Btn size="sm" variant="primary" onClick={() => {
+                              const sireInHerd = activeGest.sireAnimalId && activeGest.sireAnimalId !== "unknown";
+                              const outsideSire = !sireInHerd && activeGest.sire && String(activeGest.sire).trim().toLowerCase() !== "unknown";
+                              setEditingOffspringId(null);
+                              setLinkExistingAnimalId(null);
+                              setAddCalfMode("register");
+                              setLinkExistingSearch("");
+                              deliveryAnimalIdRef.current = a.id;
+                              setDeliveringGestationId(activeGest.id);
+                              setOffspringForm({
+                                name: "",
+                                tag: "",
+                                breed: a.breed || "",
+                                tagColor: "",
+                                sex: getOffspringDefaultSex(a.species),
+                                species: a.species,
+                                birthWeight: "",
+                                color: "",
+                                dob: todayLocalISODate(),
+                                weaningDate: "",
+                                stillborn: false,
+                                sireId: sireInHerd ? activeGest.sireAnimalId : (a.species === "Horse" && outsideSire ? "outside" : ""),
+                                sireName: outsideSire ? activeGest.sire : (sireInHerd ? (activeGest.sire || "") : ""),
+                                markings: "",
+                              });
+                              setShowOffspringForm(true);
+                            }}>
                               ✓ Mark as Delivered
                             </Btn>
                           );
                         })()}
                       </div>
+                      {deliveringGestationId ? renderOffspringForm() : null}
+                      </>
                     ) : (
                       <div ref={breedingFormRef}>
                       <Card style={{ padding: "24px", borderLeft: "4px solid var(--brass)" }}>
@@ -4205,6 +4513,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                     variant="secondary"
                     onClick={() => {
                       setEditingOffspringId(null);
+                      setDeliveringGestationId(null);
                       setLinkExistingAnimalId(null);
                       setShowOffspringForm(true);
                       setOffspringForm({
@@ -4248,7 +4557,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                             </div>
                           </div>
                           <div style={{ display: "flex", gap: "6px" }}>
-                            <Btn size="sm" variant="ghost" onClick={() => { const sp = c.species || a.species || ""; setEditingOffspringId(c.id); (() => { const an = (animals || []).find(x => x.id === c.id); const sireId = c.sireId || (c.sireName && !c.sireId ? "outside" : ""); const sireName = c.sireName || ""; setOffspringForm({ name: c.name || "", tag: c.tag || "", breed: c.breed || an?.breed || "", tagColor: c.tagColor || an?.tagColor || "", sex: (c.sex && String(c.sex).trim()) ? c.sex : getOffspringDefaultSex(sp), species: sp, birthWeight: c.birthWeight != null ? String(c.birthWeight) : "", color: c.color || an?.color || "", dob: c.dob || "", weaningDate: c.weaningDate || "", stillborn: !!c.stillborn, sireId, sireName, markings: c.markings || an?.markings || "" }); })(); setShowOffspringForm(true); }}>Edit</Btn>
+                            <Btn size="sm" variant="ghost" onClick={() => { const sp = c.species || a.species || ""; setEditingOffspringId(c.id); setDeliveringGestationId(null); (() => { const an = (animals || []).find(x => x.id === c.id); const sireId = c.sireId || (c.sireName && !c.sireId ? "outside" : ""); const sireName = c.sireName || ""; setOffspringForm({ name: c.name || "", tag: c.tag || "", breed: c.breed || an?.breed || "", tagColor: c.tagColor || an?.tagColor || "", sex: (c.sex && String(c.sex).trim()) ? c.sex : getOffspringDefaultSex(sp), species: sp, birthWeight: c.birthWeight != null ? String(c.birthWeight) : "", color: c.color || an?.color || "", dob: c.dob || "", weaningDate: c.weaningDate || "", stillborn: !!c.stillborn, sireId, sireName, markings: c.markings || an?.markings || "" }); })(); setShowOffspringForm(true); }}>Edit</Btn>
                             <Btn size="sm" variant="ghost" onClick={() => deleteOffspring(c.id)}>Delete</Btn>
                           </div>
                         </div>
@@ -4267,218 +4576,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                   </div>
                 )}
 
-                {showOffspringForm && (
-                  <Card className="hl-offspring-form-card" style={{ padding: "18px 20px", marginTop: "14px", borderLeft: "3px solid var(--brass)", overflow: "hidden", boxSizing: "border-box", maxWidth: "100%" }}>
-                    <div style={{ fontFamily: "'Playfair Display'", fontSize: "16px", fontWeight: 600, marginBottom: "12px" }}>
-                      {editingOffspringId ? `Edit ${getOffspringTerm(a.species)}` : `Add ${getOffspringTerm(a.species)}`}
-                    </div>
-                    {!editingOffspringId && (
-                      <div style={{ display: "flex", gap: "8px", marginBottom: "16px", flexWrap: "wrap" }}>
-                        <button
-                          type="button"
-                          onClick={() => setAddCalfMode("link")}
-                          style={{
-                            padding: "10px 16px",
-                            borderRadius: "var(--radius)",
-                            border: addCalfMode === "link" ? "2px solid var(--brass)" : "1px solid var(--cream2)",
-                            background: addCalfMode === "link" ? "rgba(180, 140, 80, 0.12)" : "var(--cream)",
-                            fontWeight: 600,
-                            fontSize: "14px",
-                            color: addCalfMode === "link" ? "var(--ink2)" : "var(--muted)",
-                            cursor: "pointer",
-                          }}
-                        >
-                          {a.species === "Horse" ? "Link Existing Horse" : "Link Existing Animal"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAddCalfMode("register")}
-                          style={{
-                            padding: "10px 16px",
-                            borderRadius: "var(--radius)",
-                            border: addCalfMode === "register" ? "2px solid var(--brass)" : "1px solid var(--cream2)",
-                            background: addCalfMode === "register" ? "rgba(180, 140, 80, 0.12)" : "var(--cream)",
-                            fontWeight: 600,
-                            fontSize: "14px",
-                            color: addCalfMode === "register" ? "var(--ink2)" : "var(--muted)",
-                            cursor: "pointer",
-                          }}
-                        >
-                          {a.species === "Horse" ? "Register New Foal" : "Register New Calf"}
-                        </button>
-                      </div>
-                    )}
-                    {!editingOffspringId && addCalfMode === "link" && (
-                      <div style={{ marginBottom: "14px" }}>
-                        <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "var(--muted)", marginBottom: "6px" }}>{`Choose a ${getOffspringTerm(a.species).toLowerCase()} with no dam (under 12 months or sex term contains "${getOffspringTerm(a.species)}")`}</label>
-                        <Input
-                          placeholder="Search by name, tag, or species..."
-                          value={linkExistingSearch}
-                          onChange={e => setLinkExistingSearch(e.target.value)}
-                          style={{ marginBottom: "8px" }}
-                        />
-                        <select
-                          value={linkExistingAnimalId || ""}
-                          onChange={e => setLinkExistingAnimalId(e.target.value || null)}
-                          style={{ width: "100%", padding: "10px 12px", borderRadius: "var(--radius)", border: "1px solid var(--cream2)", fontSize: "14px" }}
-                        >
-                          <option value="">— Select animal —</option>
-                          {linkableFiltered.map(an => (
-                            <option key={an.id} value={an.id}>{getAnimalName(an)}{an.tag ? ` #${an.tag}` : ""} · {an.species}</option>
-                          ))}
-                        </select>
-                        {linkableFiltered.length === 0 && linkableAnimals.length > 0 && (
-                          <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "6px" }}>No matches. Try a different search.</p>
-                        )}
-                        {linkableAnimals.length === 0 && (
-                          <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "6px" }}>No eligible {getOffspringTerm(a.species).toLowerCase() === "calf" ? "calves" : getOffspringTerm(a.species).toLowerCase() + "s"} (same species, no dam, under 12 months or sex term contains "{getOffspringTerm(a.species)}").</p>
-                        )}
-                        {linkExistingAnimalId && (
-                          <Btn size="sm" onClick={() => linkExistingAsOffspring(linkExistingAnimalId)} style={{ marginTop: "10px" }}>
-                            Link as offspring
-                          </Btn>
-                        )}
-                      </div>
-                    )}
-                    {((!editingOffspringId && addCalfMode === "register") || editingOffspringId) && (
-                    <>
-                    <div className="hl-form-grid-3 hl-offspring-form-grid" style={{ marginBottom: "12px", minWidth: 0, width: "100%" }}>
-                      <Input
-                        label={`${getOffspringTerm(a.species)} Name`}
-                        value={offspringForm.name}
-                        onChange={e => setOffspringForm(p => ({ ...p, name: e.target.value }))}
-                        placeholder="e.g. Bessie Jr"
-                      />
-                      <Input
-                        label="Tag / ID"
-                        value={offspringForm.tag}
-                        onChange={e => setOffspringForm(p => ({ ...p, tag: e.target.value }))}
-                        placeholder="e.g. 2043"
-                      />
-                      <Input
-                        label="Breed"
-                        value={offspringForm.breed}
-                        onChange={e => setOffspringForm(p => ({ ...p, breed: e.target.value }))}
-                        placeholder={a.breed || "e.g. Angus"}
-                      />
-                      <div style={{ borderLeft: (offspringForm.sex || getOffspringDefaultSex(a.species)) === getOffspringDefaultSex(a.species) ? "4px solid var(--brass)" : "4px solid transparent", borderRadius: "var(--radius)", paddingLeft: "4px", marginLeft: "-4px" }}>
-                        <Select
-                          label="Sex (default is pre-selected)"
-                          value={offspringForm.sex || getOffspringDefaultSex(a.species)}
-                          onChange={e => setOffspringForm(p => ({ ...p, sex: e.target.value }))}
-                        >
-                          {(getOffspringSexOptions(a.species) || []).map(opt => (
-                            <option key={opt} value={opt}>{opt}</option>
-                          ))}
-                        </Select>
-                      </div>
-                      <div>
-                        <span style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.6px", marginBottom: "5px" }}>Species</span>
-                        <span style={{ display: "block", fontSize: "14px", color: "var(--ink2)", padding: "9px 0" }}>{a.species || "—"}</span>
-                      </div>
-                      <Input
-                        label="Birth Weight (lbs)"
-                        type="number"
-                        value={offspringForm.birthWeight}
-                        onChange={e => setOffspringForm(p => ({ ...p, birthWeight: e.target.value }))}
-                        placeholder="e.g. 85"
-                      />
-                      <Input
-                        label="Color"
-                        value={offspringForm.color || ""}
-                        onChange={e => setOffspringForm(p => ({ ...p, color: e.target.value }))}
-                        placeholder={a.species === "Horse" ? "e.g. Bay, Chestnut, Gray" : "e.g. Black, Red, Roan"}
-                      />
-                      <DateInputWithValidation
-                        label="Birthday"
-                        birthDate
-                        value={offspringForm.dob}
-                        onValueChange={v => setOffspringForm(p => ({ ...p, dob: v }))}
-                      />
-                      {a.species !== "Horse" && (!editingOffspringId || getAgeInMonths(offspringForm.dob) == null || getAgeInMonths(offspringForm.dob) < 12) && (
-                      <DateInputWithValidation
-                        label="Target Weaning Date"
-                        value={offspringForm.weaningDate}
-                        onValueChange={v => setOffspringForm(p => ({ ...p, weaningDate: v }))}
-                      />
-                      )}
-                      {a.species === "Horse" && (
-                        <>
-                          <div>
-                            <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.6px", marginBottom: "5px" }}>Sire</label>
-                            <Select
-                              value={offspringForm.sireId ?? ""}
-                              onChange={e => setOffspringForm(p => ({ ...p, sireId: e.target.value || "", sireName: e.target.value === "outside" ? p.sireName : "" }))}
-                              style={{ width: "100%" }}
-                            >
-                              <option value="">— Select sire —</option>
-                              {(getSireDropdownMalesForSpecies(animals, "Horse") || []).map(st => (
-                                <option key={st.id} value={st.id}>{getAnimalName(st)}{st.tag ? ` #${st.tag}` : ""}</option>
-                              ))}
-                              <option value="outside">Outside stallion (not in herd)</option>
-                            </Select>
-                            {offspringForm.sireId === "outside" && (
-                              <Input
-                                placeholder="Stallion name"
-                                value={offspringForm.sireName || ""}
-                                onChange={e => setOffspringForm(p => ({ ...p, sireName: e.target.value }))}
-                                style={{ marginTop: "8px" }}
-                              />
-                            )}
-                          </div>
-                          <Input
-                            label="Markings"
-                            value={offspringForm.markings || ""}
-                            onChange={e => setOffspringForm(p => ({ ...p, markings: e.target.value }))}
-                            placeholder="e.g. Star, sock LF"
-                          />
-                        </>
-                      )}
-                      <TagColorSwatches value={offspringForm.tagColor} onChange={v => setOffspringForm(p => ({ ...p, tagColor: v }))} />
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "4px" }}>
-                        <input
-                          type="checkbox"
-                          id="offspring-stillborn"
-                          checked={!!offspringForm.stillborn}
-                          onChange={e => setOffspringForm(p => ({ ...p, stillborn: e.target.checked }))}
-                          style={{ width: "18px", height: "18px", accentColor: "var(--green)" }}
-                        />
-                        <label htmlFor="offspring-stillborn" style={{ fontSize: "14px", color: "var(--ink2)", cursor: "pointer" }}>Stillborn</label>
-                      </div>
-                    </div>
-                    <div className="hl-card-actions" style={{ display: "flex", gap: "10px", marginTop: "8px" }}>
-                      <Btn size="sm" onClick={saveOffspring}>{editingOffspringId ? "Save Changes" : "Save Offspring"}</Btn>
-                      <Btn
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setShowOffspringForm(false);
-                          setEditingOffspringId(null);
-                          setOffspringForm({
-                            name: "",
-                            tag: "",
-                            breed: "",
-                            tagColor: "",
-                            sex: getOffspringDefaultSex(a.species),
-                            species: a.species,
-                            birthWeight: "",
-                            color: "",
-                            dob: "",
-                            weaningDate: "",
-                            stillborn: false,
-                            sireId: "",
-                            sireName: "",
-                            markings: "",
-                          });
-                        }}
-                      >
-                        Cancel
-                      </Btn>
-                    </div>
-                    </>
-                    )}
-                  </Card>
-                )}
+                {showOffspringForm && !deliveringGestationId && renderOffspringForm()}
               </div>
             )}
 

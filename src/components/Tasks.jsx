@@ -5,6 +5,14 @@ import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
 import { Card, Btn, Input, Select, SectionTitle, Textarea, Badge } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 
+/** Recover sourceId from persisted auto-task ids: auto-${sourceId}-${timestamp}. sourceId is not a DB column. */
+function sourceIdFromTask(task) {
+  if (task?.sourceId) return task.sourceId;
+  const id = String(task?.id || "");
+  const m = /^auto-(.+)-(\d{10,})$/.exec(id);
+  return m ? m[1] : null;
+}
+
 export default function Tasks({ tasks, setTasks, animals, gestations, offspring, pastures, setTab }) {
   const [showAdd, setShowAdd] = useState(false);
   const todayStr = todayLocalISODate();
@@ -22,7 +30,7 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
 
   useEffect(() => {
     if (!setTasks || !animals) return;
-    const existingSourceIds = new Set((tasks || []).filter(t => t.sourceId).map(t => t.sourceId));
+    const existingSourceIds = new Set((tasks || []).map(sourceIdFromTask).filter(Boolean));
     const toAdd = [];
     (animals || []).forEach(a => {
       (a.vaccinations || []).forEach(v => {
@@ -54,7 +62,7 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
         if (!weanSan) return;
         const d = daysUntil(weanSan);
         if (d < 0 || d > 7) return;
-        const sourceId = `weaning-${c.id || c.name || Math.random()}`;
+        const sourceId = `weaning-${c.id || c.name || "unknown"}`;
         if (existingSourceIds.has(sourceId)) return;
         toAdd.push({
           id: `auto-${sourceId}-${Date.now()}`,

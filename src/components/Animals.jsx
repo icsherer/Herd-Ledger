@@ -24,8 +24,23 @@ import { Card, Badge, Btn, Input, Select, Textarea, PastureCombo, SectionTitle }
 import ContactPicker from "./ContactPicker.jsx";
 import AnimalCostCard from "./AnimalCostCard.jsx";
 import { supabase } from "../supabase";
-import { sanitizeDate, sanitizeBirthDate, isValidDate, fixBreedingDueTwoDigitYear, DATE_WARN_INVALID } from "../lib/dateUtils.js";
+import { sanitizeDate, sanitizeBirthDate, isValidDate, fixBreedingDueTwoDigitYear, DATE_WARN_INVALID, todayLocalISODate } from "../lib/dateUtils.js";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
+
+const EMPTY_BREEDING_FORM = {
+  breedingDate: "",
+  breedingDateEnd: "",
+  runningWithBull: false,
+  sire: "",
+  sireAnimalId: "",
+  sireNotInHerd: false,
+  notes: "",
+  status: "Active",
+  dueDateStart: "",
+  dueDateEnd: "",
+  deliveredAt: "",
+  dueDatesManual: false,
+};
 
 const TAG_COLORS = [
   { label: "Default", value: "" },
@@ -769,7 +784,9 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
   const [sortBy, setSortBy] = useState("dateAddedNewest");
   const [showFilterSheet, setShowFilterSheet] = useState(false);
   const [showBreedingForm, setShowBreedingForm] = useState(false);
-  const [breedingForm, setBreedingForm] = useState({ breedingDate: "", breedingDateEnd: "", runningWithBull: false, sire: "", sireAnimalId: "", sireNotInHerd: false, notes: "" });
+  const [breedingForm, setBreedingForm] = useState(EMPTY_BREEDING_FORM);
+  const [editingBreedingId, setEditingBreedingId] = useState(null);
+  const breedingFormRef = useRef(null);
   const [deletingGestationIdProfile, setDeletingGestationIdProfile] = useState(null);
   const [profileCourtingForm, setProfileCourtingForm] = useState({ animalId: null, courtingDate: "", notes: "" });
   const [showHeatForm, setShowHeatForm] = useState(false);
@@ -1314,6 +1331,14 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
   function hasActiveGestation(animalId) {
     return (gestations || []).some(g => g.animalId === animalId && g.status !== "Delivered");
   }
+
+  useEffect(() => {
+    if (!editingBreedingId || !showBreedingForm) return;
+    const frame = requestAnimationFrame(() => {
+      breedingFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editingBreedingId, showBreedingForm, viewingAnimal?.id]);
 
   function removeGestationFromProfile(id) {
     const g = (gestations || []).find(x => x.id === id);
@@ -2039,9 +2064,124 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
 
     const treatmentsSorted = [...(a.treatments || [])].sort((x, y) => (y.date || "").localeCompare(x.date || ""));
 
+    function dueFieldsFor(dam, start, endDate) {
+      const totalDays = SPECIES[dam?.species]?.days || 150;
+      const minDays = SPECIES[dam?.species]?.minDays ?? totalDays;
+      const maxDays = SPECIES[dam?.species]?.maxDays ?? totalDays;
+      if (endDate) {
+        return { dueDateStart: dueDate(start, totalDays) || "", dueDateEnd: dueDate(endDate, totalDays) || "" };
+      }
+      const range = dueDateRangeFromSingleDate(start, minDays, maxDays);
+      return { dueDateStart: range.dueDateStart || "", dueDateEnd: range.dueDateEnd || "" };
+    }
+
+    function withAutoDue(prev, patch) {
+      const next = { ...prev, ...patch };
+      if (!editingBreedingId || prev.dueDatesManual) return next;
+      const start = sanitizeDate(next.breedingDate);
+      if (!start) return next;
+      const end = next.runningWithBull ? sanitizeDate(next.breedingDateEnd) : "";
+      const existing = (gestations || []).find(g => g.id === editingBreedingId);
+      const dam = (animals || []).find(x => x.id === existing?.animalId) || a;
+      return { ...next, ...dueFieldsFor(dam, start, end) };
+    }
+
+    function startEditBreeding(g) {
+      const dam = (animals || []).find(x => x.id === g.animalId);
+      const hasSireAnimalId = g.sireAnimalId && g.sireAnimalId !== "unknown";
+      const isUnknown = !hasSireAnimalId && String(g.sire || "").trim().toLowerCase() === "unknown";
+      const sireNotInHerd = !hasSireAnimalId && !isUnknown && !!g.sire;
+      const speciesAnimal = dam || a;
+      const calc = g.breedingDate ? dueFieldsFor(speciesAnimal, g.breedingDate, g.runningWithBull ? g.breedingDateEnd : "") : { dueDateStart: "", dueDateEnd: "" };
+      const storedStart = g.dueDateStart || g.dueDate || "";
+      const storedEnd = g.dueDateEnd || "";
+      const dueDatesManual = (!!storedStart && storedStart !== calc.dueDateStart) || (!!storedEnd && storedEnd !== calc.dueDateEnd);
+      setBreedingForm({
+        breedingDate: g.breedingDate || "",
+        breedingDateEnd: g.breedingDateEnd || "",
+        runningWithBull: !!g.runningWithBull,
+        sire: sireNotInHerd ? (g.sire || "") : (g.sire || ""),
+        sireAnimalId: hasSireAnimalId ? g.sireAnimalId : (isUnknown ? "unknown" : ""),
+        sireNotInHerd,
+        notes: g.notes || "",
+        status: g.status === "Delivered" ? "Delivered" : "Active",
+        dueDateStart: storedStart,
+        dueDateEnd: storedEnd,
+        deliveredAt: g.deliveredAt ? String(g.deliveredAt).slice(0, 10) : "",
+        dueDatesManual,
+      });
+      setEditingBreedingId(g.id);
+      setShowBreedingForm(true);
+      setDeletingGestationIdProfile(null);
+      setBreedingInbreedingCheck(null);
+      if (dam && dam.id !== a.id) setViewing(dam);
+    }
+
+    function closeBreedingForm() {
+      setShowBreedingForm(false);
+      setEditingBreedingId(null);
+      setBreedingForm(EMPTY_BREEDING_FORM);
+      setBreedingInbreedingCheck(null);
+    }
+
     function addBreedingFromProfile() {
-      const start = breedingForm.breedingDate;
+      const start = sanitizeDate(breedingForm.breedingDate);
       if (!start) return;
+
+      if (editingBreedingId) {
+        const existing = (gestations || []).find(g => g.id === editingBreedingId);
+        if (!existing) {
+          closeBreedingForm();
+          return;
+        }
+        const dam = (animals || []).find(x => x.id === existing.animalId) || a;
+        const totalDays = existing.gestationDays || SPECIES[dam.species]?.days || 150;
+        const endRaw = breedingForm.runningWithBull ? (breedingForm.breedingDateEnd || "").trim() : "";
+        const end = endRaw ? sanitizeDate(endRaw) : "";
+        if (endRaw && !end) return;
+        const dueStartRaw = (breedingForm.dueDateStart || "").trim();
+        const dueEndRaw = (breedingForm.dueDateEnd || "").trim();
+        if (dueStartRaw && !sanitizeDate(dueStartRaw)) return;
+        if (dueEndRaw && !sanitizeDate(dueEndRaw)) return;
+        let dueStart = sanitizeDate(dueStartRaw);
+        let dueEnd = sanitizeDate(dueEndRaw);
+        if (!dueStart) {
+          const calc = dueFieldsFor(dam, start, end);
+          dueStart = calc.dueDateStart;
+          dueEnd = calc.dueDateEnd;
+        } else if (!dueEnd) {
+          dueEnd = dueStart;
+        }
+        const sireDisplay = breedingForm.sireNotInHerd
+          ? ((breedingForm.sire || "").trim() || "Unknown")
+          : (breedingForm.sireAnimalId === "unknown" ? "Unknown" : ((breedingForm.sire || "").trim() || null));
+        const sireId = breedingForm.sireNotInHerd || !breedingForm.sireAnimalId || breedingForm.sireAnimalId === "unknown"
+          ? null
+          : breedingForm.sireAnimalId;
+        const status = breedingForm.status === "Delivered" ? "Delivered" : "Active";
+        const deliveredRaw = (breedingForm.deliveredAt || "").trim();
+        if (status === "Delivered" && deliveredRaw && !sanitizeDate(deliveredRaw)) return;
+        const deliveredAt = status === "Delivered"
+          ? (sanitizeDate(deliveredRaw) || (existing.deliveredAt ? String(existing.deliveredAt).slice(0, 10) : todayLocalISODate()))
+          : null;
+        setGestations(p => (p ?? []).map(gr => gr.id === editingBreedingId ? {
+          ...gr,
+          breedingDate: start,
+          breedingDateEnd: end || null,
+          runningWithBull: !!breedingForm.runningWithBull,
+          dueDate: dueStart,
+          dueDateStart: dueStart,
+          dueDateEnd: dueEnd || null,
+          sire: sireDisplay,
+          sireAnimalId: sireId,
+          notes: (breedingForm.notes || "").trim() || null,
+          status,
+          deliveredAt,
+          gestationDays: gr.gestationDays || totalDays,
+        } : gr));
+        closeBreedingForm();
+        return;
+      }
 
       if (breedingForm.runningWithBull) {
         const end = (breedingForm.breedingDateEnd || "").trim() ? breedingForm.breedingDateEnd : null;
@@ -2056,8 +2196,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
             }}
           : x
         ));
-        setShowBreedingForm(false);
-        setBreedingForm({ breedingDate: "", breedingDateEnd: "", runningWithBull: false, sire: "", sireAnimalId: "", sireNotInHerd: false, notes: "" });
+        closeBreedingForm();
         return;
       }
 
@@ -2159,9 +2298,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
       if (linkedHeat) {
         setAnimals(prev => prev.map(x => x.id === a.id ? { ...x, heatCycles: (x.heatCycles || []).map(h => h.id === linkedHeat.id ? { ...h, linkedGestationId: recordId } : h) } : x));
       }
-      setShowBreedingForm(false);
-      setBreedingForm({ breedingDate: "", breedingDateEnd: "", runningWithBull: false, sire: "", sireAnimalId: "", sireNotInHerd: false, notes: "" });
-      setBreedingInbreedingCheck(null);
+      closeBreedingForm();
     }
 
     function saveHeat() {
@@ -3740,16 +3877,18 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                         <Btn size="sm" variant="secondary" onClick={() => {
                       const damGestations = (gestations || []).filter(g => g.animalId === a.id).sort((x, y) => (y.breedingDate || "").localeCompare(x.breedingDate || ""));
                       const latest = damGestations[0];
+                      const base = { ...EMPTY_BREEDING_FORM };
                       if (latest?.sireAnimalId) {
                         const male = animals.find(m => m.id === latest.sireAnimalId);
-                        setBreedingForm(prev => ({ ...prev, sireAnimalId: latest.sireAnimalId, sire: male ? getAnimalName(male) : (latest.sire || ""), sireNotInHerd: false }));
+                        setBreedingForm({ ...base, sireAnimalId: latest.sireAnimalId, sire: male ? getAnimalName(male) : (latest.sire || ""), sireNotInHerd: false });
                       } else if (latest?.sire === "Unknown" || (latest?.sire && String(latest.sire).trim().toLowerCase() === "unknown")) {
-                        setBreedingForm(prev => ({ ...prev, sireAnimalId: "unknown", sire: "Unknown", sireNotInHerd: false }));
+                        setBreedingForm({ ...base, sireAnimalId: "unknown", sire: "Unknown", sireNotInHerd: false });
                       } else if (latest?.sire) {
-                        setBreedingForm(prev => ({ ...prev, sireAnimalId: "", sire: latest.sire, sireNotInHerd: true }));
+                        setBreedingForm({ ...base, sireAnimalId: "", sire: latest.sire, sireNotInHerd: true });
                       } else {
-                        setBreedingForm(prev => ({ ...prev, sireNotInHerd: false }));
+                        setBreedingForm(base);
                       }
+                      setEditingBreedingId(null);
                       setShowBreedingForm(true);
                     }}>Log Breeding</Btn>
                         {(() => {
@@ -3763,16 +3902,17 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                         })()}
                       </div>
                     ) : (
+                      <div ref={breedingFormRef}>
                       <Card style={{ padding: "24px", borderLeft: "4px solid var(--brass)" }}>
-                        <div style={{ fontFamily: "'Playfair Display'", fontSize: "18px", fontWeight: 600, marginBottom: "18px" }}>Log Breeding Date</div>
+                        <div style={{ fontFamily: "'Playfair Display'", fontSize: "18px", fontWeight: 600, marginBottom: "18px" }}>{editingBreedingId ? "Edit Breeding Record" : "Log Breeding Date"}</div>
                         <div style={{ fontSize: "13px", color: "var(--muted)", marginBottom: "14px" }}>Dam: <strong>{getAnimalName(a)}</strong> ({a.species})</div>
                         <div className="hl-form-grid-3" style={{ marginBottom: "14px" }}>
                           {!breedingForm.runningWithBull ? (
-                            <DateInputWithValidation label="Breeding Date *" breedingDueTwoDigitYear value={breedingForm.breedingDate} onValueChange={v => setBreedingForm(p => ({ ...p, breedingDate: v }))} />
+                            <DateInputWithValidation label={editingBreedingId ? "Exposed date *" : "Breeding Date *"} breedingDueTwoDigitYear value={breedingForm.breedingDate} onValueChange={v => setBreedingForm(p => withAutoDue(p, { breedingDate: v }))} />
                           ) : (
                             <>
-                              <DateInputWithValidation label="Turn Out Date *" breedingDueTwoDigitYear value={breedingForm.breedingDate} onValueChange={v => setBreedingForm(p => ({ ...p, breedingDate: v }))} />
-                              <DateInputWithValidation label="Pull Date (optional)" breedingDueTwoDigitYear value={breedingForm.breedingDateEnd} onValueChange={v => setBreedingForm(p => ({ ...p, breedingDateEnd: v }))} />
+                              <DateInputWithValidation label="Turn Out Date *" breedingDueTwoDigitYear value={breedingForm.breedingDate} onValueChange={v => setBreedingForm(p => withAutoDue(p, { breedingDate: v }))} />
+                              <DateInputWithValidation label="Pull Date (optional)" breedingDueTwoDigitYear value={breedingForm.breedingDateEnd} onValueChange={v => setBreedingForm(p => withAutoDue(p, { breedingDateEnd: v }))} />
                             </>
                           )}
                           {!breedingForm.sireNotInHerd ? (
@@ -3831,10 +3971,25 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                           <span>Bull not in my herd</span>
                         </label>
                         <label style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "14px", cursor: "pointer", fontSize: "14px", color: "var(--ink2)" }}>
-                          <input type="checkbox" checked={breedingForm.runningWithBull} onChange={e => setBreedingForm(p => ({ ...p, runningWithBull: e.target.checked, breedingDateEnd: e.target.checked ? p.breedingDate : "" }))} style={{ width: "18px", height: "18px", accentColor: "var(--green)" }} />
+                          <input type="checkbox" checked={breedingForm.runningWithBull} onChange={e => setBreedingForm(p => withAutoDue(p, { runningWithBull: e.target.checked, breedingDateEnd: e.target.checked ? p.breedingDateEnd || p.breedingDate : "" }))} style={{ width: "18px", height: "18px", accentColor: "var(--green)" }} />
                           <span>Running with Bull (date range for bull exposure)</span>
                         </label>
                         <Textarea label="Notes" value={breedingForm.notes} onChange={e => setBreedingForm(p => ({ ...p, notes: e.target.value }))} rows={2} />
+                        {editingBreedingId && (
+                          <div style={{ marginTop: "14px" }}>
+                            <div className="hl-form-grid-3" style={{ marginBottom: "14px" }}>
+                              <DateInputWithValidation label="Due date start" breedingDueTwoDigitYear value={breedingForm.dueDateStart} onValueChange={v => setBreedingForm(p => ({ ...p, dueDateStart: v, dueDatesManual: true }))} />
+                              <DateInputWithValidation label="Due date end" breedingDueTwoDigitYear value={breedingForm.dueDateEnd} onValueChange={v => setBreedingForm(p => ({ ...p, dueDateEnd: v, dueDatesManual: true }))} />
+                              <Select label="Status" value={breedingForm.status || "Active"} onChange={e => setBreedingForm(p => ({ ...p, status: e.target.value }))}>
+                                <option value="Active">Active</option>
+                                <option value="Delivered">Delivered</option>
+                              </Select>
+                            </div>
+                            {breedingForm.status === "Delivered" && (
+                              <DateInputWithValidation label="Delivered date" breedingDueTwoDigitYear value={breedingForm.deliveredAt} onValueChange={v => setBreedingForm(p => ({ ...p, deliveredAt: v }))} />
+                            )}
+                          </div>
+                        )}
                         {breedingForm.breedingDate && (() => {
                           const days = SPECIES[a.species]?.days;
                           const minDays = SPECIES[a.species]?.minDays ?? days;
@@ -3851,10 +4006,11 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                           );
                         })()}
                         <div className="hl-card-actions" style={{ display: "flex", gap: "10px", marginTop: "16px" }}>
-                          <Btn onClick={addBreedingFromProfile}>Record</Btn>
-                          <Btn variant="secondary" onClick={() => { setShowBreedingForm(false); setBreedingForm({ breedingDate: "", breedingDateEnd: "", runningWithBull: false, sire: "", sireAnimalId: "", sireNotInHerd: false, notes: "" }); setBreedingInbreedingCheck(null); }}>Cancel</Btn>
+                          <Btn onClick={addBreedingFromProfile}>{editingBreedingId ? "Save Changes" : "Record"}</Btn>
+                          <Btn variant="secondary" onClick={closeBreedingForm}>Cancel</Btn>
                         </div>
                       </Card>
+                      </div>
                     )}
                   </div>
                 )}
@@ -4829,20 +4985,24 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                             return null;
                           })()
                       )}
+                      {g.notes ? <div style={{ fontSize: "13px", color: "var(--muted)", marginTop: "2px" }}>{g.notes}</div> : null}
                       {linkedHeat && <div style={{ fontSize: "12px", color: "var(--green)", marginTop: "2px" }}>Following heat observed on {fmt(linkedHeat.observedDate)}</div>}
-                      {g.status !== "Delivered" && (
-                        <div style={{ marginTop: "8px", display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
-                          {deletingGestationIdProfile === g.id ? (
-                            <>
-                              <span style={{ fontSize: "13px", color: "var(--danger2)", fontWeight: 500 }}>Delete this breeding record?</span>
-                              <Btn size="sm" variant="danger" onClick={() => removeGestationFromProfile(g.id)}>Yes, Delete</Btn>
-                              <Btn size="sm" variant="secondary" onClick={() => setDeletingGestationIdProfile(null)}>Cancel</Btn>
-                            </>
-                          ) : (
-                            <Btn size="sm" variant="ghost" onClick={() => setDeletingGestationIdProfile(g.id)}>Delete</Btn>
-                          )}
-                        </div>
-                      )}
+                      <div style={{ marginTop: "8px", display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                        {deletingGestationIdProfile === g.id ? (
+                          <>
+                            <span style={{ fontSize: "13px", color: "var(--danger2)", fontWeight: 500 }}>Delete this breeding record?</span>
+                            <Btn size="sm" variant="danger" onClick={() => removeGestationFromProfile(g.id)}>Yes, Delete</Btn>
+                            <Btn size="sm" variant="secondary" onClick={() => setDeletingGestationIdProfile(null)}>Cancel</Btn>
+                          </>
+                        ) : (
+                          <>
+                            <Btn size="sm" variant="secondary" onClick={() => startEditBreeding(g)}>Edit</Btn>
+                            {g.status !== "Delivered" && (
+                              <Btn size="sm" variant="ghost" onClick={() => { setDeletingGestationIdProfile(g.id); }}>Delete</Btn>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -4862,13 +5022,16 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                 {siredGestations.map(g => {
                   const dam = animals.find(d => d.id === g.animalId);
                   return (
-                    <div key={g.id} style={{ padding: "6px 0", borderBottom: "1px solid #EDE6D6" }}>
-                      {dam ? (
-                        <button type="button" onClick={() => setViewing(dam)} style={{ background: "none", border: "none", padding: 0, color: "var(--green)", fontWeight: 600, cursor: "pointer", textDecoration: "underline", fontSize: "inherit" }}>{getAnimalName(dam)}{dam.name && dam.tag ? ` #${dam.tag}` : ""}</button>
-                      ) : (
-                        <span>Unknown dam</span>
-                      )}
-                      {` · ${fmtExposure(g)}`}
+                    <div key={g.id} style={{ padding: "6px 0", borderBottom: "1px solid #EDE6D6", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                      <div>
+                        {dam ? (
+                          <button type="button" onClick={() => setViewing(dam)} style={{ background: "none", border: "none", padding: 0, color: "var(--green)", fontWeight: 600, cursor: "pointer", textDecoration: "underline", fontSize: "inherit" }}>{getAnimalName(dam)}{dam.name && dam.tag ? ` #${dam.tag}` : ""}</button>
+                        ) : (
+                          <span>Unknown dam</span>
+                        )}
+                        {` · ${fmtExposure(g)}`}
+                      </div>
+                      {dam && <Btn size="sm" variant="ghost" onClick={() => startEditBreeding(g)}>Edit</Btn>}
                     </div>
                   );
                 })}
@@ -6123,7 +6286,8 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                   setAnimals(prev => prev.map(x => x.id === animalId ? { ...x, heatCycles: (x.heatCycles || []).map(h => h.id === linkedHeat.id ? { ...h, linkedGestationId: recordId } : h) } : x));
                 }
                 setShowBreedingForm(false);
-                setBreedingForm({ breedingDate: "", breedingDateEnd: "", runningWithBull: false, sire: "", sireAnimalId: "", sireNotInHerd: false, notes: "" });
+                setEditingBreedingId(null);
+                setBreedingForm(EMPTY_BREEDING_FORM);
                 setInbreedingWarningPending(null);
               }}>Continue</Btn>
             </div>

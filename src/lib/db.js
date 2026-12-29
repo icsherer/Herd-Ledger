@@ -33,20 +33,7 @@ export async function loadAllData(userId) {
 }
 
 async function loadAllDataFallback(userId) {
-  const [
-    { data: animalsRows },
-    { data: tasksRows },
-    { data: gestRows },
-    { data: contactRows },
-    { data: expenseRows },
-    { data: feederRows },
-    { data: salesRows },
-    { data: notesRows },
-    { data: pastureRows },
-    { data: feedLogRows },
-    { data: settingsRow },
-    { data: offspringRaw },
-  ] = await Promise.all([
+  const results = await Promise.all([
     supabase.from('animals').select('id,user_id,name,tag,species,breed,sex,dob,notes,extra_data,updated_at,deleted_at').eq('user_id', userId).is('deleted_at', null),
     supabase.from('tasks').select('*').eq('user_id', userId),
     supabase.from('gestations').select('id,user_id,animal_id,sire,notes,status,due_date,breeding_date,gestation_days,delivered_at,created_at_src,due_date_start,due_date_end,breeding_date_end,running_with_bull,sire_animal_id,calf_notes,calf_stillborn,calf_recorded_at,calf_birth_weight,calf_offspring_count,calf_sex,calf_tag,calf_name,calf_animal_id,updated_at,deleted_at').eq('user_id', userId).is('deleted_at', null),
@@ -60,6 +47,30 @@ async function loadAllDataFallback(userId) {
     supabase.from('user_settings').select('*').eq('user_id', userId).maybeSingle(),
     supabase.from('user_data').select('data').eq('user_id', userId).eq('key', 'offspring').maybeSingle(),
   ]);
+  const labels = [
+    'animals', 'tasks', 'gestations', 'contacts', 'expenses', 'feeder_programs',
+    'load_sales', 'notes', 'pastures', 'pasture_feed_logs', 'user_settings', 'offspring',
+  ];
+  const failed = results
+    .map((r, i) => (r.error ? `${labels[i]}: ${r.error.message || r.error}` : null))
+    .filter(Boolean);
+  if (failed.length > 0) {
+    throw new Error(`Failed to load farm data (${failed.join('; ')})`);
+  }
+  const [
+    { data: animalsRows },
+    { data: tasksRows },
+    { data: gestRows },
+    { data: contactRows },
+    { data: expenseRows },
+    { data: feederRows },
+    { data: salesRows },
+    { data: notesRows },
+    { data: pastureRows },
+    { data: feedLogRows },
+    { data: settingsRow },
+    { data: offspringRaw },
+  ] = results;
   return buildResult({
     animalsRows, tasksRows, gestRows, contactRows, expenseRows,
     feederRows, salesRows, notesRows, pastureRows, feedLogRows,

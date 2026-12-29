@@ -115,7 +115,7 @@ const HELP_SECTIONS = [
     renderContent: () => (
       <>
         <p style={{ marginBottom: "12px", lineHeight: 1.65, color: "var(--ink2)" }}>Herd Ledger is free for up to 10 animals. To manage unlimited animals and access all features, subscribe to <strong>Herd Ledger Pro</strong> at $9.99/month or $79.99/year.</p>
-        <p style={{ marginBottom: "12px", lineHeight: 1.65, color: "var(--ink2)" }}>A 14-day free trial is included — no charge until the trial ends.</p>
+        <p style={{ marginBottom: "12px", lineHeight: 1.65, color: "var(--ink2)" }}>A 30-day free trial is included — no charge until the trial ends.</p>
         <p style={{ marginBottom: 0, lineHeight: 1.65, color: "var(--ink2)" }}>To manage your subscription, go to <strong>Settings → Manage Billing &amp; Subscription</strong>. You can upgrade, cancel, or update your payment method there at any time.</p>
       </>
     ),
@@ -152,7 +152,7 @@ const HELP_SECTIONS = [
           },
           {
             q: "What happens when I hit the 10 animal limit?",
-            a: "You'll see an upgrade prompt. Start a free 14-day trial to unlock unlimited animals and all Pro features.",
+            a: "You'll see an upgrade prompt. Start a free 30-day trial to unlock unlimited animals and all Pro features.",
           },
         ].map(({ q, a }) => (
           <li key={q} style={{ marginBottom: "16px" }}>

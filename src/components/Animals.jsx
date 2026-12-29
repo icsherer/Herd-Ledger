@@ -19,7 +19,7 @@ import {
 } from "../lib/constants.js";
 import { useState, useEffect, useRef } from "react";
 import * as XLSX from "xlsx";
-import { getSexOptions, getOffspringSexOptions, getOffspringDefaultSex, getOffspringTerm, getCalculatedWeaningDate, getExpectedWeaningDate, getHealthStatus, getAnimalName, fmt, ageFromDob, getAgeInMonths, getAgeBasedSexTerm, getCanonicalPastureNames, resolvePastureName, pastureNameEq, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, getRunningWithMaleForFemale, createMovementJournalEntry, compressImageToBase64, isFemale, isMale, dueDate, dueDateRangeFromSingleDate, displaySex, fmtDueRange, fmtExposure, progress, breedingDateForProgress, daysUntilDue, birthDateWithinGestationWindow, breedingDateFromDelivery, isBreedingMale, feederDaysOnFeed, estimatedWeightFromADG, getLatestWeightForAnimal, getADGDefault, getNextExpectedHeatDate, checkInbreedingByParentIds } from "../lib/helpers.js";
+import { getSexOptions, getOffspringSexOptions, getOffspringDefaultSex, getOffspringTerm, getCalculatedWeaningDate, getHealthStatus, getAnimalName, fmt, ageFromDob, getAgeInMonths, getAgeBasedSexTerm, getCanonicalPastureNames, resolvePastureName, pastureNameEq, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, getRunningWithMaleForFemale, createMovementJournalEntry, isFemale, isMale, dueDate, dueDateRangeFromSingleDate, displaySex, fmtDueRange, fmtExposure, progress, breedingDateForProgress, daysUntilDue, birthDateWithinGestationWindow, breedingDateFromDelivery, isBreedingMale, feederDaysOnFeed, estimatedWeightFromADG, getLatestWeightForAnimal, getADGDefault, getNextExpectedHeatDate, checkInbreedingByParentIds } from "../lib/helpers.js";
 import { Card, Badge, Btn, Input, Select, Textarea, PastureCombo, SectionTitle } from "./ui.jsx";
 import ContactPicker from "./ContactPicker.jsx";
 import AnimalCostCard from "./AnimalCostCard.jsx";
@@ -119,7 +119,7 @@ function getSireDropdownMalesForSpecies(animals, species) {
   );
 }
 
-export function animalToEditInitialValues(a) {
+function animalToEditInitialValues(a) {
   const species = a.species || "Cattle";
   const opts = getSexOptions(species);
   const sex = opts.includes(a.sex) ? a.sex : (SEX_TERM_GENDER[a.sex] === "Female" ? opts.find(o => SEX_TERM_GENDER[o] === "Female") : opts.find(o => SEX_TERM_GENDER[o] === "Male")) || opts[0];
@@ -202,10 +202,8 @@ export function EditAnimalForm({
   initialValues,
   editingAnimalId,
   animals,
-  pastures,
   contacts,
   setContacts,
-  gestations: _gestations,
   onSave,
   onCancel,
 }) {
@@ -710,7 +708,7 @@ const ANIMAL_DOCUMENTS_BUCKET = "animal-documents";
 const ANIMAL_PHOTOS_BUCKET = "animal-photos";
 
 // ── Animals ───────────────────────────────────────────────────────────────────
-export default function Animals({ animals, setAnimals, offspring, setOffspring, gestations, setGestations, user, viewingAnimal, setViewingAnimal, search: searchProp, setSearch: setSearchProp, filterHeatDue = false, setFilterHeatDue, defaultSpecies = "Cattle", feederPrograms, setFeederPrograms, setTab, setFeederPreselectAnimalId, setFeederBulkAnimalIds, setExpenses, settings, setSettings, pastures, notes, setNotes, setDeliveryGestureId, promptAddOffspring, setPromptAddOffspring, contacts = [], setContacts, isProUser = false, setShowUpgradeModal }) {
+export default function Animals({ animals, setAnimals, offspring, setOffspring, gestations, setGestations, user, viewingAnimal, setViewingAnimal, search: searchProp, setSearch: setSearchProp, filterHeatDue = false, setFilterHeatDue, defaultSpecies = "Cattle", feederPrograms, setFeederPrograms, setTab, setFeederPreselectAnimalId, setFeederBulkAnimalIds, setExpenses, settings, setSettings, pastures, setNotes, promptAddOffspring, setPromptAddOffspring, contacts = [], setContacts, isProUser = false, setShowUpgradeModal }) {
   const [showAdd, setShowAdd] = useState(false);
   const forceList = (animals || []).length > 50;
   const viewMode = forceList ? "list" : (settings?.animalsViewMode || "tile");
@@ -1141,7 +1139,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
 
   function getImportPreview() {
     if (!importData || !importMapping) return { byRow: [], validCount: 0, errorCount: 0, duplicateRows: [], blankCount: 0 };
-    const { headers, rows } = importData;
+    const { rows } = importData;
     const colIndex = getImportColIndex();
     const speciesCol = colIndex("Species");
     const byRow = [];
@@ -1223,7 +1221,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
   }
 
   function runImport() {
-    const { byRow, validCount: newCount, duplicateRows, blankCount } = getImportPreview();
+    const { byRow, validCount: newCount, blankCount } = getImportPreview();
 
     if (!isProUser && (activeCount + newCount) > 20) {
       setShowUpgradeModal?.(true);
@@ -2057,14 +2055,6 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
       setViewing(prev => prev && prev.id === a.id ? { ...prev, transfer: rec } : prev);
       setShowTransferForm(false);
       setTransferForm({ date: "", reason: "", recipient: "", notes: "" });
-    }
-
-    function markDeliveredToBuyer(animalId) {
-      const an = (animals || []).find(x => x.id === animalId);
-      if (!an?.sale) return;
-      const updatedSale = { ...an.sale, delivered: true, deliveredAt: new Date().toISOString() };
-      setAnimals(prev => prev.map(x => (x.id === animalId ? { ...x, sale: updatedSale } : x)));
-      setViewing(prev => (prev && prev.id === animalId ? { ...prev, sale: updatedSale } : prev));
     }
 
     function addDays(dateStr, days) {
@@ -3378,7 +3368,6 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                   const lbsToGo = (targetWeight != null && currentWeight != null && targetWeight > currentWeight) ? targetWeight - currentWeight : 0;
                   const estimatedDaysToFinish = (lbsToGo > 0 && adg > 0) ? Math.max(0, Math.ceil(lbsToGo / adg)) : null;
                   const estimatedFinishDate = estimatedDaysToFinish != null ? localISODatePlusDays(estimatedDaysToFinish) : null;
-                  const daysRemaining = estimatedDaysToFinish != null ? Math.max(0, estimatedDaysToFinish - daysOnFeed) : null;
                   const progressPct = (estimatedDaysToFinish != null && estimatedDaysToFinish > 0) ? Math.min(100, (daysOnFeed / estimatedDaysToFinish) * 100) : 0;
                   return (
                     <div style={{ padding: "12px 14px", borderRadius: "var(--radius)", background: "var(--cream)", borderLeft: "3px solid var(--brass)" }}>
@@ -3424,7 +3413,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                 <div style={{ marginBottom: "16px", padding: "14px 16px", borderRadius: "var(--radius)", background: "linear-gradient(135deg, var(--cream) 0%, rgba(201,149,42,0.08) 100%)", borderLeft: "4px solid var(--brass)" }}>
                   <div style={{ fontSize: "12px", fontWeight: 600, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.8px", marginBottom: "10px" }}>Upcoming</div>
                   <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                    {horseUpcomingItems.map((item, i) => {
+                    {horseUpcomingItems.map((item) => {
                       const isEditingDate = editingUpcomingKey === item.key;
                       const updateUpcomingDate = (newDate) => {
                         const src = item.source;
@@ -3722,7 +3711,9 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                       <Btn size="sm" variant="danger" onClick={async () => {
                         const doc = (a.documents || []).find(d => d.id === documentDeleteConfirmId);
                         if (doc?.storagePath && user) {
-                          try { await supabase.storage.from(ANIMAL_DOCUMENTS_BUCKET).remove([doc.storagePath]); } catch (_) {}
+                          try { await supabase.storage.from(ANIMAL_DOCUMENTS_BUCKET).remove([doc.storagePath]); } catch {
+                            // Document row is still removed from the animal record if storage delete fails.
+                          }
                         }
                         const updated = { ...a, documents: (a.documents || []).filter(d => d.id !== documentDeleteConfirmId) };
                         setAnimals(prev => prev.map(an => an.id === a.id ? updated : an));
@@ -4094,7 +4085,6 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                             const sireLabel = g.sire || (sireAnimal ? getAnimalName(sireAnimal) : null) || "Unknown";
                             const totalDays = g.gestationDays ?? SPECIES[a.species]?.days ?? 283;
                             const prog = progress(breedingDateForProgress(g), totalDays);
-                            const dueStr = g.dueDateStart && g.dueDateEnd ? `${fmt(g.dueDateStart)} – ${fmt(g.dueDateEnd)}` : fmt(g.dueDate);
                             return (
                               <div key={g.id} style={{ padding: "14px 16px", background: "rgba(201,149,42,0.12)", borderRadius: "var(--radius)", borderLeft: "4px solid var(--brass)", marginBottom: "8px" }}>
                                 <div style={{ fontSize: "14px", fontWeight: 600, color: "var(--ink)", marginBottom: "6px", display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
@@ -5163,8 +5153,6 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
     );
   }
 
-  const deceasedCount = animals.filter(a => a.deceased).length;
-  const butcheredCount = animals.filter(a => a.butchered).length;
   const archivedCount = animals.filter(a => (a.sale && a.sale.dateSold) || a.butchered || a.deceased || a.transfer).length;
   const activeCount = animals.filter(a => !(a.sale && a.sale.dateSold) && !a.butchered && !a.deceased && !a.transfer).length;
 
@@ -6170,7 +6158,6 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
           <div style={{ display: "flex", flexDirection: "column" }}>
             {sorted.map((a, idx) => {
               const activeGest = isFemale(a) && a.species !== "Mule" ? gestations.find(g => g.animalId === a.id && g.status !== "Delivered") : null;
-              const pastureName = a.movements?.[0]?.pastureName?.trim() || "";
               const health = getHealthStatus(a);
               const rowBg = idx % 2 === 0 ? "#fff" : "var(--cream)";
               return (

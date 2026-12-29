@@ -34,6 +34,7 @@ export default function ContactPicker({ label, value, onChange, onBlur, contacts
   const saveNewContact = () => {
     const name = (newContact.name || "").trim();
     if (!name) return;
+    // eslint-disable-next-line react-hooks/purity -- contact ids are created in a click handler, not during render
     const id = Date.now().toString();
     const c = { id, name, ranchCompany: (newContact.ranchCompany || "").trim(), phone: (newContact.phone || "").trim(), email: (newContact.email || "").trim(), notes: (newContact.notes || "").trim() };
     setContacts([...(contacts || []), c]);

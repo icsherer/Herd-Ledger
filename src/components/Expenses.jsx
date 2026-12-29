@@ -16,7 +16,7 @@ const emptyForm = () => ({
   pastureName: "",
 });
 
-export default function Expenses({ expenses, setExpenses, animals, pastures, setTab, setViewingAnimal }) {
+export default function Expenses({ expenses, setExpenses, animals, pastures }) {
   const [showAdd, setShowAdd] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(() => emptyForm());

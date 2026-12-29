@@ -3,7 +3,7 @@ import { getExpectedWeaningDate, getAnimalName, daysUntilDue, fmtDueRange, forma
 import { Card, Badge, ProgressBar } from "./ui.jsx";
 import { todayLocalISODate, localISODatePlusDays } from "../lib/dateUtils.js";
 
-export default function Dashboard({ animals, gestations, offspring, moon, season, user, setTab, setAnimalsSearch, setAnimalsFilterHeatDue, expenses, tasks, settings, loadDone, setHighlightGestationId, setViewingAnimal }) {
+export default function Dashboard({ animals, gestations, moon, season, setTab, setAnimalsSearch, setAnimalsFilterHeatDue, expenses, tasks, settings, loadDone, setViewingAnimal }) {
   const today = new Date();
   const tip = TIPS[season][today.getDate() % TIPS[season].length];
   const currentYear = today.getFullYear();
@@ -63,8 +63,6 @@ export default function Dashboard({ animals, gestations, offspring, moon, season
   });
 
   // Overdue: only if dueDateEnd is strictly less than today (YYYY-MM-DD, local calendar date).
-  const todayYYYYMMDD = todayLocalISODate();
-  const toDateOnly = (dateStr) => (dateStr && typeof dateStr === "string") ? String(dateStr).trim().split("T")[0].split(" ")[0] : "";
   const isGestationOverdue = (g) => {
     const d = daysUntilDue(g);
     if (d.isRange) return d.end < 0;

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { SPECIES, HEAT_CYCLE_DAYS_BY_SPECIES, HEAT_CYCLE_DAYS_DEFAULT } from "../lib/constants.js";
-import { getAnimalName, fmt, dueDate, dueDateRangeFromSingleDate, progress, fmtDueRange, fmtExposure, daysUntilDue, isOverdue, formatGestationDaysRemaining, birthDateWithinGestationWindow, breedingDateFromDelivery, breedingDateForProgress, getOffspringTerm, isFemale, getBreedingMalesForSpecies, getAgeBasedSexTerm, parseDateSafe } from "../lib/helpers.js";
+import { getAnimalName, fmt, dueDate, dueDateRangeFromSingleDate, progress, fmtDueRange, fmtExposure, daysUntilDue, isOverdue, formatGestationDaysRemaining, breedingDateForProgress, getOffspringTerm, isFemale, getBreedingMalesForSpecies, getAgeBasedSexTerm, parseDateSafe } from "../lib/helpers.js";
 import { sanitizeDate, sanitizeBirthDate, todayLocalISODate } from "../lib/dateUtils.js";
 import { Card, Btn, Input, Select, Textarea, SectionTitle, ProgressBar, Badge } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
@@ -61,9 +61,9 @@ function sortActiveGestations(items, mode, animalsList) {
 }
 
 // ── Gestation ─────────────────────────────────────────────────────────────────
-export default function Gestation({ animals, setAnimals, gestations, setGestations, user, offspring, setOffspring, setTab, setViewingAnimal, deliveryGestureId, setDeliveryGestureId, setPromptAddOffspring, highlightGestationId, setHighlightGestationId, isProUser, setShowUpgradeModal }) {
-  const animalsList = animals ?? [];
-  const gestationsList = gestations ?? [];
+export default function Gestation({ animals, setAnimals, gestations, setGestations, setOffspring, setTab, setViewingAnimal, deliveryGestureId, setDeliveryGestureId, setPromptAddOffspring, highlightGestationId, setHighlightGestationId, isProUser, setShowUpgradeModal }) {
+  const animalsList = useMemo(() => animals ?? [], [animals]);
+  const gestationsList = useMemo(() => gestations ?? [], [gestations]);
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState({ animalId: "", breedingDate: "", breedingDateEnd: "", runningWithBull: false, sire: "", sireAnimalId: "", notes: "" });
   const [showCalfForm, setShowCalfForm] = useState(false);
@@ -123,7 +123,7 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
     } else if (latest.sire) {
       setForm(prev => ({ ...prev, sireAnimalId: "", sire: latest.sire }));
     }
-  }, [form.animalId]);
+  }, [form.animalId, animalsList, gestationsList]);
 
   useEffect(() => {
     if (deliveryGestureId && setDeliveryGestureId) {
@@ -145,7 +145,7 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
     }, 80);
     const clearTimer = setTimeout(() => setHighlightedId(null), 2400);
     return () => { clearTimeout(scrollTimer); clearTimeout(clearTimer); };
-  }, [highlightGestationId]);
+  }, [highlightGestationId, setHighlightGestationId]);
 
   function getDaysSince(dateStr) {
     const d = parseDateSafe(dateStr);
@@ -195,6 +195,7 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
     const minDays = SPECIES[animal.species]?.minDays ?? totalDays;
     const maxDays = SPECIES[animal.species]?.maxDays ?? totalDays;
     const { dueDateStart, dueDateEnd } = dueDateRangeFromSingleDate(breedingDate, minDays, maxDays);
+    // eslint-disable-next-line react-hooks/purity -- gestation ids are created in a save handler, not during render
     const gestId = Date.now().toString();
     setGestations(p => [...(p ?? []), {
       id: gestId,
@@ -548,7 +549,6 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
         const g = gestationsList.find(x => x.id === deliveringId);
         const animal = animalsList.find(a => a.id === g?.animalId);
         const isEditCalf = !!editingCalfGestationId;
-        const offspringTerm = getOffspringTerm(animal?.species);
         return (
           <Card style={{ padding: "24px", marginBottom: "24px", borderLeft: "4px solid var(--brass)" }}>
             <div style={{ fontFamily: "'Playfair Display'", fontSize: "18px", fontWeight: 600, marginBottom: "18px" }}>
@@ -916,7 +916,6 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
                 {delivered.map(g => {
                   const animal = animalsList.find(a => a.id === g.animalId);
                   const hasCalf = g.calf && (g.calf.stillborn || g.calf.name || g.calf.tag || g.calf.sex || g.calf.birthWeight || g.calf.weaningDate);
-                  const offspringTerm = getOffspringTerm(animal?.species);
                   return (
                     <Card key={g.id} className="hl-delivered-row" style={{ padding: "14px 20px", opacity: 0.65 }}>
                       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 12px", marginBottom: !hasCalf ? "8px" : "0" }}>

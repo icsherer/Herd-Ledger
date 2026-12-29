@@ -3,7 +3,7 @@ import { getAnimalName, fmt } from "../lib/helpers.js";
 import { localISODateFromValue } from "../lib/dateUtils.js";
 import { Card, Btn, Input, SectionTitle, Select, Textarea } from "./ui.jsx";
 
-export default function Notes({ notes, setNotes, user, animals = [] }) {
+export default function Notes({ notes, setNotes, animals = [] }) {
   const [newTitle, setNewTitle] = useState("");
   const [newBody, setNewBody] = useState("");
   const [showAdd, setShowAdd] = useState(false);

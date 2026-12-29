@@ -37,7 +37,7 @@ function nextRecurringDueDate(dueDate, recurring) {
   return null;
 }
 
-export default function Tasks({ tasks, setTasks, animals, gestations, offspring, pastures, setTab }) {
+export default function Tasks({ tasks, setTasks, animals, gestations, offspring, pastures }) {
   const [showAdd, setShowAdd] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const todayStr = todayLocalISODate();
@@ -254,7 +254,7 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
   }
 
   function renderGestationRow(item, rowHighlight) {
-    const { g, animal, dueD } = item;
+    const { g, animal } = item;
     const badge = item.status === "overdue" ? <Badge color="var(--danger2)">OVERDUE</Badge> : item.status === "dueNow" ? <Badge color="var(--brass2)">DUE NOW</Badge> : null;
     return (
       <div key={item.id} style={{ display: "flex", alignItems: "center", gap: "10px", padding: "12px 14px", background: rowHighlight?.background || "#fff", border: "1px solid var(--cream3)", borderRadius: "var(--radius)", borderLeft: `4px solid ${item.status === "overdue" ? "var(--danger2)" : item.status === "dueNow" ? "var(--brass2)" : "var(--green3)"}`, color: rowHighlight?.color }}>

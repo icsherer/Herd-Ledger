@@ -8,7 +8,7 @@ const AUTH_STYLES = {
   btn: { padding: "12px", background: "#1B3A2B", color: "#fff", border: "none", borderRadius: "6px", fontSize: "15px", fontWeight: 600, cursor: "pointer", marginTop: "4px" },
 };
 
-export default function Auth({ onLogin, onContinueAsGuest }) {
+export default function Auth({ onContinueAsGuest }) {
   const [mode, setMode] = useState("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

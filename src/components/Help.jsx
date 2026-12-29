@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { isNativeApp } from "../lib/platform.js";
 
 const HELP_SECTIONS = [
   {
@@ -111,12 +112,21 @@ const HELP_SECTIONS = [
   },
   {
     id: "billing",
-    title: "Subscription & Billing",
+    title: isNativeApp() ? "Your Plan" : "Subscription & Billing",
     renderContent: () => (
       <>
-        <p style={{ marginBottom: "12px", lineHeight: 1.65, color: "var(--ink2)" }}>Herd Ledger is free for up to 10 animals. To manage unlimited animals and access all features, subscribe to <strong>Herd Ledger Pro</strong> at $9.99/month or $79.99/year.</p>
-        <p style={{ marginBottom: "12px", lineHeight: 1.65, color: "var(--ink2)" }}>A 30-day free trial is included — no charge until the trial ends.</p>
-        <p style={{ marginBottom: 0, lineHeight: 1.65, color: "var(--ink2)" }}>To manage your subscription, go to <strong>Settings → Manage Billing &amp; Subscription</strong>. You can upgrade, cancel, or update your payment method there at any time.</p>
+        {isNativeApp() ? (
+          <>
+            <p style={{ marginBottom: "12px", lineHeight: 1.65, color: "var(--ink2)" }}>The free plan includes up to 20 animals.</p>
+            <p style={{ marginBottom: 0, lineHeight: 1.65, color: "var(--ink2)" }}>Your current plan is shown under <strong>Settings → Account</strong>.</p>
+          </>
+        ) : (
+          <>
+            <p style={{ marginBottom: "12px", lineHeight: 1.65, color: "var(--ink2)" }}>Herd Ledger is free for up to 10 animals. To manage unlimited animals and access all features, subscribe to <strong>Herd Ledger Pro</strong> at $9.99/month or $79.99/year.</p>
+            <p style={{ marginBottom: "12px", lineHeight: 1.65, color: "var(--ink2)" }}>A 30-day free trial is included — no charge until the trial ends.</p>
+            <p style={{ marginBottom: 0, lineHeight: 1.65, color: "var(--ink2)" }}>To manage your subscription, go to <strong>Settings → Manage Billing &amp; Subscription</strong>. You can upgrade, cancel, or update your payment method there at any time.</p>
+          </>
+        )}
       </>
     ),
   },
@@ -151,8 +161,10 @@ const HELP_SECTIONS = [
             a: "Open the Sales tab, expand any sale record, and tap the Bill of Sale button.",
           },
           {
-            q: "What happens when I hit the 10 animal limit?",
-            a: "You'll see an upgrade prompt. Start a free 30-day trial to unlock unlimited animals and all Pro features.",
+            q: isNativeApp() ? "What happens when I hit the 20 animal limit?" : "What happens when I hit the 10 animal limit?",
+            a: isNativeApp()
+              ? "The free plan includes up to 20 animals."
+              : "You'll see an upgrade prompt. Start a free 30-day trial to unlock unlimited animals and all Pro features.",
           },
         ].map(({ q, a }) => (
           <li key={q} style={{ marginBottom: "16px" }}>

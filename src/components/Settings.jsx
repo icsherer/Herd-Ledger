@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { DEFAULT_TAB_VISIBILITY, TAB_OPTIONS, SPECIES, VACCINE_ROUTES } from "../lib/constants.js";
+import { isNativeApp } from "../lib/platform.js";
 import { Card, Input, Select, Btn } from "./ui.jsx";
 import { supabase } from "../supabase";
 
@@ -86,8 +87,8 @@ export default function Settings({ settings, setSettings, contacts = [], setCont
           style={{ padding: "16px 20px", marginBottom: "20px", display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", borderLeft: "4px solid var(--green)" }}
         >
           <div>
-            <div style={{ fontWeight: 600, color: "var(--ink)" }}>Manage Billing &amp; Subscription</div>
-            <div style={{ fontSize: "12px", color: "var(--muted)", marginTop: "2px" }}>View plan, billing date, and upgrade options</div>
+            <div style={{ fontWeight: 600, color: "var(--ink)" }}>{isNativeApp() ? "Account" : "Manage Billing & Subscription"}</div>
+            <div style={{ fontSize: "12px", color: "var(--muted)", marginTop: "2px" }}>{isNativeApp() ? "View your plan" : "View plan, billing date, and upgrade options"}</div>
           </div>
           <span style={{ color: "var(--green)", fontSize: "18px" }}>→</span>
         </Card>

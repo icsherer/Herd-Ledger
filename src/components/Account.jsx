@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { supabase } from "../supabase";
+import { isNativeApp } from "../lib/platform.js";
 
 const SUPABASE_FUNCTIONS_URL = "https://ugjtrdnqrlanrenhsddf.supabase.co/functions/v1";
 const ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVnanRyZG5xcmxhbnJlbmhzZGRmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDA0MzMwNzMsImV4cCI6MjA1NjAwOTA3M30.p7DFBtkQ9M3ShLOHQGAY0-8YqfJLj_4pQR0Q5NQBT6c";
@@ -30,6 +31,7 @@ export default function Account({ user, subscription }) {
 
   const sub = subscription ?? { status: "free", grandfathered: false, plan: null };
   const isPro = sub.status === "active" || sub.status === "trialing" || sub.grandfathered;
+  const native = isNativeApp();
 
   const planName = sub.grandfathered
     ? "Pro (Grandfathered)"
@@ -62,6 +64,7 @@ export default function Account({ user, subscription }) {
   }
 
   async function handleManageSubscription() {
+    if (isNativeApp()) return;
     setPortalLoading(true);
     setPortalError(null);
     try {
@@ -84,6 +87,7 @@ export default function Account({ user, subscription }) {
   }
 
   async function handleUpgrade(plan) {
+    if (isNativeApp()) return;
     setUpgradeLoading(plan);
     setUpgradeError(null);
     try {
@@ -171,7 +175,7 @@ export default function Account({ user, subscription }) {
                   </div>
                 )}
               </div>
-              {isPro && !sub.grandfathered && hasStripeCustomer && (
+              {!native && isPro && !sub.grandfathered && hasStripeCustomer && (
                 <button
                   type="button"
                   onClick={handleManageSubscription}
@@ -201,8 +205,8 @@ export default function Account({ user, subscription }) {
           </div>
         </Section>
 
-        {/* Upgrade card — hidden if already pro */}
-        {!isPro && (
+        {/* Upgrade card — hidden if already pro, and never shown in the native app */}
+        {!native && !isPro && (
           <Section title="Upgrade to Pro">
             <div style={{
               background: "rgba(201,149,42,0.1)",

@@ -39,7 +39,19 @@ function nextRecurringDueDate(dueDate, recurring) {
 
 export default function Tasks({ tasks, setTasks, animals, gestations, offspring, pastures, setTab }) {
   const [showAdd, setShowAdd] = useState(false);
+  const [editingId, setEditingId] = useState(null);
   const todayStr = todayLocalISODate();
+  const emptyForm = {
+    name: "",
+    dueDate: todayStr,
+    dueTime: "",
+    category: "General",
+    priority: "Medium",
+    animalId: "",
+    pastureName: "",
+    notes: "",
+    recurring: "One time",
+  };
   const [form, setForm] = useState({
     name: "",
     dueDate: todayStr,
@@ -138,8 +150,48 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
       notes: (form.notes || "").trim() || undefined,
       recurring: form.recurring || "One time",
     }]);
-    setForm({ name: "", dueDate: todayStr, dueTime: "", category: "General", priority: "Medium", animalId: "", pastureName: "", notes: "", recurring: "One time" });
+    setForm(emptyForm);
     setShowAdd(false);
+  }
+
+  function startEdit(task) {
+    setShowAdd(false);
+    setEditingId(task.id);
+    setForm({
+      name: task.name || "",
+      dueDate: task.dueDate || todayStr,
+      dueTime: task.dueTime || "",
+      category: task.category || "General",
+      priority: task.priority || "Medium",
+      animalId: task.animalId || "",
+      pastureName: task.pastureName || "",
+      notes: task.notes || "",
+      recurring: task.recurring || "One time",
+    });
+  }
+
+  function saveEdit() {
+    const dueSan = sanitizeDate(form.dueDate);
+    if (!form.name?.trim() || !dueSan || !editingId) return;
+    setTasks(prev => (prev || []).map(t => t.id === editingId ? {
+      ...t,
+      name: form.name.trim(),
+      dueDate: dueSan,
+      dueTime: (form.dueTime || "").trim() || undefined,
+      category: form.category || "General",
+      priority: form.priority || "Medium",
+      animalId: (form.animalId || "").trim() || undefined,
+      pastureName: (form.pastureName || "").trim() || undefined,
+      recurring: form.recurring || "One time",
+    } : t));
+    setEditingId(null);
+    setForm(emptyForm);
+  }
+
+  function cancelForm() {
+    setShowAdd(false);
+    setEditingId(null);
+    setForm(emptyForm);
   }
 
   function toggleComplete(task) {
@@ -193,6 +245,7 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
             {task.pastureName && ` · ${task.pastureName}`}
           </div>
         </div>
+        <Btn size="sm" variant="ghost" onClick={() => startEdit(task)} style={{ padding: "4px 8px", minWidth: 0 }}>Edit</Btn>
         <Btn size="sm" variant="ghost" onClick={() => deleteTask(task.id)} style={{ padding: "4px 8px", minWidth: 0 }}>×</Btn>
       </div>
     );
@@ -252,13 +305,13 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
 
   return (
     <div className="hl-page hl-fade-in">
-      <SectionTitle action={<Btn onClick={() => setShowAdd(true)}>+ Add Task</Btn>}>
+      <SectionTitle action={<Btn onClick={() => { setEditingId(null); setForm(emptyForm); setShowAdd(true); }}>+ Add Task</Btn>}>
         Tasks
       </SectionTitle>
 
-      {showAdd && (
+      {(showAdd || editingId) && (
         <Card className="hl-add-form-card" style={{ padding: "24px", marginBottom: "24px", borderLeft: "4px solid var(--green3)", overflow: "hidden", boxSizing: "border-box", maxWidth: "100%" }}>
-          <div style={{ fontFamily: "'Playfair Display'", fontSize: "18px", fontWeight: 600, marginBottom: "18px" }}>Add Task</div>
+          <div style={{ fontFamily: "'Playfair Display'", fontSize: "18px", fontWeight: 600, marginBottom: "18px" }}>{editingId ? "Edit Task" : "Add Task"}</div>
           <div className="hl-form-grid-3" style={{ marginBottom: "14px" }}>
             <Input label="Task name *" value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} placeholder="e.g. Feed hay" />
             <DateInputWithValidation label="Due date *" breedingDueTwoDigitYear value={form.dueDate} onValueChange={v => setForm(p => ({ ...p, dueDate: v }))} />
@@ -283,8 +336,8 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
           </div>
           <Textarea label="Notes" value={form.notes} onChange={e => setForm(p => ({ ...p, notes: e.target.value }))} rows={2} style={{ marginBottom: "14px" }} placeholder="Optional" />
           <div className="hl-card-actions" style={{ display: "flex", gap: "10px" }}>
-            <Btn onClick={addTask}>Save Task</Btn>
-            <Btn variant="secondary" onClick={() => setShowAdd(false)}>Cancel</Btn>
+            <Btn onClick={editingId ? saveEdit : addTask}>{editingId ? "Save Changes" : "Save Task"}</Btn>
+            <Btn variant="secondary" onClick={cancelForm}>Cancel</Btn>
           </div>
         </Card>
       )}
@@ -307,6 +360,7 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
                     <div style={{ fontWeight: 500, fontSize: "14px", textDecoration: "line-through", color: "var(--muted)" }}>{t.name}</div>
                     <div style={{ fontSize: "12px", color: "var(--muted)", marginTop: "2px" }}>{t.dueDate ? fmt(t.dueDate) : ""}{animal && ` · ${getAnimalName(animal)}`}</div>
                   </div>
+                  <Btn size="sm" variant="ghost" onClick={() => startEdit(t)} style={{ padding: "4px 8px", minWidth: 0 }}>Edit</Btn>
                   <Btn size="sm" variant="ghost" onClick={() => deleteTask(t.id)} style={{ padding: "4px 8px", minWidth: 0 }}>×</Btn>
                 </div>
               );
@@ -315,7 +369,7 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
         </div>
       )}
 
-      {!showAdd && (tasks || []).length === 0 && activeGestations.length === 0 && (
+      {!showAdd && !editingId && (tasks || []).length === 0 && activeGestations.length === 0 && (
         <Card style={{ padding: "60px", textAlign: "center" }}>
           <div style={{ fontSize: "40px", marginBottom: "10px" }}>✓</div>
           <div style={{ color: "var(--muted)", fontSize: "15px" }}>No tasks yet.</div>

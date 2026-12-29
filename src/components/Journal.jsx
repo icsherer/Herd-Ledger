@@ -9,11 +9,40 @@ export default function Notes({ notes, setNotes, user, animals = [] }) {
   const [journalSearch, setJournalSearch] = useState("");
   const [journalFilter, setJournalFilter] = useState("all"); // "all" | "manual" | "movement"
   const [expandedDays, setExpandedDays] = useState(new Set());
+  const [editingId, setEditingId] = useState(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editBody, setEditBody] = useState("");
 
   function add() {
     if (!newBody.trim()) return;
     setNotes(p => [{ id: Date.now().toString(), title: newTitle || `Entry — ${new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`, body: newBody, date: new Date().toISOString() }, ...p]);
     setNewTitle(""); setNewBody(""); setShowAdd(false);
+  }
+
+  function startEdit(note) {
+    setEditingId(note.id);
+    setEditTitle(note.title || "");
+    setEditBody(note.body || "");
+  }
+
+  function saveEdit() {
+    if (!editBody.trim() || !editingId) return;
+    setNotes(p => p.map(n => n.id === editingId ? { ...n, title: editTitle.trim() || n.title, body: editBody } : n));
+    setEditingId(null);
+    setEditTitle("");
+    setEditBody("");
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setEditTitle("");
+    setEditBody("");
+  }
+
+  function deleteNote(id) {
+    if (!confirm("Delete this journal entry?")) return;
+    setNotes(p => p.filter(x => x.id !== id));
+    if (editingId === id) cancelEdit();
   }
 
   function toggleDay(dateKey) {
@@ -131,16 +160,30 @@ export default function Notes({ notes, setNotes, user, animals = [] }) {
                 <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                   {entries.map(n => (
                     <Card key={n.id} style={{ padding: "20px 24px" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "12px" }}>
-                        <div style={{ fontFamily: "'Playfair Display'", fontSize: "17px", fontWeight: 600 }}>{n.title}</div>
-                        <div style={{ display: "flex", alignItems: "center", gap: "12px", flexShrink: 0 }}>
-                          {n.movementId && <span style={{ fontSize: "11px", fontWeight: 600, color: "var(--green)", background: "rgba(46,99,71,0.12)", padding: "2px 8px", borderRadius: "4px" }}>Movement</span>}
-                          <span style={{ fontSize: "12px", color: "var(--muted)" }}>{fmt(n.date.split("T")[0])}</span>
-                          <Btn size="sm" variant="ghost" onClick={() => setNotes(p => p.filter(x => x.id !== n.id))}>×</Btn>
-                        </div>
-                      </div>
-                      <div style={{ height: "1px", background: "var(--cream2)", marginBottom: "12px" }} />
-                      <p style={{ fontSize: "14px", lineHeight: 1.8, color: "var(--ink2)", whiteSpace: "pre-wrap" }}>{n.body}</p>
+                      {editingId === n.id ? (
+                        <>
+                          <Input label="Title" value={editTitle} onChange={e => setEditTitle(e.target.value)} style={{ marginBottom: "12px", fontSize: "16px" }} />
+                          <Textarea label="Entry" value={editBody} onChange={e => setEditBody(e.target.value)} rows={6} />
+                          <div className="hl-card-actions" style={{ display: "flex", gap: "10px", marginTop: "16px" }}>
+                            <Btn onClick={saveEdit}>Save Changes</Btn>
+                            <Btn variant="secondary" onClick={cancelEdit}>Cancel</Btn>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "12px" }}>
+                            <div style={{ fontFamily: "'Playfair Display'", fontSize: "17px", fontWeight: 600 }}>{n.title}</div>
+                            <div style={{ display: "flex", alignItems: "center", gap: "12px", flexShrink: 0 }}>
+                              {n.movementId && <span style={{ fontSize: "11px", fontWeight: 600, color: "var(--green)", background: "rgba(46,99,71,0.12)", padding: "2px 8px", borderRadius: "4px" }}>Movement</span>}
+                              <span style={{ fontSize: "12px", color: "var(--muted)" }}>{fmt(n.date.split("T")[0])}</span>
+                              <Btn size="sm" variant="ghost" onClick={() => startEdit(n)}>Edit</Btn>
+                              <Btn size="sm" variant="ghost" onClick={() => deleteNote(n.id)}>×</Btn>
+                            </div>
+                          </div>
+                          <div style={{ height: "1px", background: "var(--cream2)", marginBottom: "12px" }} />
+                          <p style={{ fontSize: "14px", lineHeight: 1.8, color: "var(--ink2)", whiteSpace: "pre-wrap" }}>{n.body}</p>
+                        </>
+                      )}
                     </Card>
                   ))}
                 </div>

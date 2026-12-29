@@ -37,6 +37,8 @@ export default function Account({ user, subscription }) {
     ? "Pro Annual"
     : sub.plan === "monthly"
     ? "Pro Monthly"
+    : (sub.plan === "pro" || sub.status === "active" || sub.status === "trialing")
+    ? "Pro"
     : "Free";
 
   let statusLabel;

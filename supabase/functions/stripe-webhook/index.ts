@@ -71,6 +71,18 @@ function isLiveStatus(status: string | null | undefined): boolean {
 }
 
 /** Stripe API 2026-03-25.dahlia moved current_period_end onto subscription items. */
+function planFromSubscription(subscription: Record<string, unknown> | null | undefined): string {
+  const items = subscription?.["items"] as { data?: Array<Record<string, unknown>> } | undefined;
+  const item = items?.data?.[0];
+  const price = item?.["price"] as Record<string, unknown> | undefined;
+  const plan = item?.["plan"] as Record<string, unknown> | undefined;
+  const recurring = price?.["recurring"] as Record<string, unknown> | undefined;
+  const interval = (recurring?.["interval"] || plan?.["interval"] || price?.["interval"]) as string | undefined;
+  if (interval === "year") return "annual";
+  if (interval === "month") return "monthly";
+  return "pro";
+}
+
 function subscriptionPeriodEnd(subscription: Record<string, unknown> | null | undefined): number | null {
   if (!subscription) return null;
   const top = subscription["current_period_end"];
@@ -133,7 +145,7 @@ async function upsertFromStripeSubscription(
   const trialEnd = subscription["trial_end"] as number | null;
   await upsertSubscription({
     user_id: userId,
-    plan: isLiveStatus(status) ? "pro" : "free",
+    plan: isLiveStatus(status) ? planFromSubscription(subscription) : "free",
     stripe_customer_id: (subscription["customer"] as string) || customerId,
     stripe_subscription_id: subscription["id"],
     status,
@@ -229,7 +241,7 @@ Deno.serve(async (req: Request) => {
 
         await upsertSubscription({
           user_id: userId,
-          plan: "pro",
+          plan: planFromSubscription(subscription),
           status: subscription?.status ?? "active",
           stripe_customer_id: customerId,
           stripe_subscription_id: subscriptionId,
@@ -273,7 +285,7 @@ Deno.serve(async (req: Request) => {
         // Keep the real Stripe status instead of collapsing to "free"
         await upsertSubscription({
           user_id: userId,
-          plan: status === "active" || status === "trialing" ? "pro" : "free",
+          plan: isLiveStatus(status) ? planFromSubscription(sub) : "free",
           stripe_customer_id: customerId,
           stripe_subscription_id: subscriptionId,
           status, // preserve real status (active, trialing, past_due, canceled, etc.)

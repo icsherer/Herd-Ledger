@@ -24,23 +24,105 @@ function stripeGet(path: string) {
   });
 }
 
-async function getOrCreateStripeCustomer(userId: string, email: string): Promise<string> {
-  // Check if we already have a stripe_customer_id stored
+const supabaseHeaders = {
+  "apikey": SUPABASE_SERVICE_ROLE_KEY,
+  "Authorization": `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+};
+
+async function storedCustomerId(userId: string): Promise<string | null> {
   const res = await fetch(
     `${SUPABASE_URL}/rest/v1/subscriptions?user_id=eq.${userId}&select=stripe_customer_id`,
-    {
-      headers: {
-        "apikey": SUPABASE_SERVICE_ROLE_KEY,
-        "Authorization": `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-      },
-    },
+    { headers: supabaseHeaders },
   );
-  if (res.ok) {
-    const rows = await res.json();
-    if (rows?.[0]?.stripe_customer_id) return rows[0].stripe_customer_id;
-  }
+  if (!res.ok) return null;
+  const rows = await res.json();
+  return rows?.[0]?.stripe_customer_id ?? null;
+}
 
-  // Create a new Stripe customer
+async function rememberCustomerId(userId: string, customerId: string): Promise<void> {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/subscriptions?user_id=eq.${userId}&select=stripe_customer_id`,
+    { headers: supabaseHeaders },
+  );
+  const rows = res.ok ? await res.json() : [];
+  if (rows?.[0]) {
+    if (rows[0].stripe_customer_id === customerId) return;
+    await fetch(
+      `${SUPABASE_URL}/rest/v1/subscriptions?user_id=eq.${userId}`,
+      {
+        method: "PATCH",
+        headers: { ...supabaseHeaders, "Content-Type": "application/json", Prefer: "return=minimal" },
+        body: JSON.stringify({ stripe_customer_id: customerId }),
+      },
+    );
+    return;
+  }
+  await fetch(`${SUPABASE_URL}/rest/v1/subscriptions`, {
+    method: "POST",
+    headers: { ...supabaseHeaders, "Content-Type": "application/json", Prefer: "return=minimal" },
+    body: JSON.stringify({ user_id: userId, stripe_customer_id: customerId, status: "free" }),
+  });
+}
+
+async function listCustomersByEmail(email: string): Promise<Array<{ id: string; metadata?: Record<string, string> }>> {
+  if (!email) return [];
+  const res = await stripeGet(`/customers?email=${encodeURIComponent(email)}&limit=100`);
+  if (!res.ok) return [];
+  const json = await res.json();
+  return json.data || [];
+}
+
+async function searchCustomersByUserId(userId: string): Promise<Array<{ id: string; metadata?: Record<string, string> }>> {
+  const query = encodeURIComponent(`metadata['supabase_user_id']:'${userId}'`);
+  const res = await stripeGet(`/customers/search?query=${query}&limit=100`);
+  if (!res.ok) return [];
+  const json = await res.json();
+  return json.data || [];
+}
+
+async function liveSubscriptionForCustomer(customerId: string): Promise<Record<string, unknown> | null> {
+  const res = await stripeGet(`/subscriptions?customer=${encodeURIComponent(customerId)}&status=all&limit=100`);
+  if (!res.ok) return null;
+  const json = await res.json();
+  return (json.data || []).find((s: { status?: string }) => s.status === "active" || s.status === "trialing") ?? null;
+}
+
+async function collectCandidateCustomers(userId: string, email: string): Promise<string[]> {
+  const ids = new Set<string>();
+  const stored = await storedCustomerId(userId);
+  if (stored) ids.add(stored);
+  for (const c of await searchCustomersByUserId(userId)) {
+    if (c?.id) ids.add(c.id);
+  }
+  for (const c of await listCustomersByEmail(email)) {
+    const metaId = c?.metadata?.supabase_user_id;
+    if (c?.id && (!metaId || metaId === userId)) ids.add(c.id);
+  }
+  return [...ids];
+}
+
+async function findLiveSubscription(userId: string, email: string): Promise<{ customerId: string; subscription: Record<string, unknown> } | null> {
+  for (const customerId of await collectCandidateCustomers(userId, email)) {
+    const subscription = await liveSubscriptionForCustomer(customerId);
+    if (subscription) return { customerId, subscription };
+  }
+  return null;
+}
+
+async function getOrCreateStripeCustomer(userId: string, email: string): Promise<string> {
+  const stored = await storedCustomerId(userId);
+  if (stored) return stored;
+
+  const searched = await searchCustomersByUserId(userId);
+  const byMeta = searched.find((c) => c?.id);
+  if (byMeta?.id) return byMeta.id;
+
+  const byEmail = (await listCustomersByEmail(email)).find((c) => {
+    const metaId = c?.metadata?.supabase_user_id;
+    return c?.id && (!metaId || metaId === userId);
+  });
+  if (byEmail?.id) return byEmail.id;
+
   const createRes = await stripePost("/customers", {
     email,
     "metadata[supabase_user_id]": userId,
@@ -51,6 +133,19 @@ async function getOrCreateStripeCustomer(userId: string, email: string): Promise
   }
   const customer = await createRes.json();
   return customer.id;
+}
+
+async function createPortalUrl(customerId: string): Promise<string> {
+  const portalRes = await stripePost("/billing_portal/sessions", {
+    customer: customerId,
+    return_url: "https://app.herdledger.app/account",
+  });
+  if (!portalRes.ok) {
+    const err = await portalRes.text();
+    throw new Error(`Stripe portal session failed: ${err}`);
+  }
+  const portal = await portalRes.json();
+  return portal.url;
 }
 
 Deno.serve(async (req: Request) => {
@@ -102,7 +197,21 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    const live = await findLiveSubscription(userId, email);
+    if (live) {
+      await rememberCustomerId(userId, live.customerId);
+      const portalUrl = await createPortalUrl(live.customerId);
+      return new Response(JSON.stringify({ url: portalUrl }), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Access-Control-Allow-Origin": "*",
+        },
+      });
+    }
+
     const stripeCustomerId = await getOrCreateStripeCustomer(userId, email);
+    await rememberCustomerId(userId, stripeCustomerId);
 
     // Create checkout session
     const sessionRes = await stripePost("/checkout/sessions", {

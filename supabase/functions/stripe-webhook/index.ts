@@ -1,92 +1,242 @@
 // Deploy: supabase functions deploy stripe-webhook --no-verify-jwt
 
+import Stripe from "npm:stripe@17.7.0";
+
 const STRIPE_SECRET_KEY = Deno.env.get("STRIPE_SECRET_KEY")!;
 const STRIPE_WEBHOOK_SECRET = Deno.env.get("STRIPE_WEBHOOK_SECRET")!;
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SVC_ROLE_KEY")!;
 
-// ---------------------------------------------------------------------------
-// Stripe webhook signature verification (HMAC-SHA256)
-// ---------------------------------------------------------------------------
-async function verifyStripeSignature(
-  payload: string,
-  header: string,
-  secret: string,
-): Promise<void> {
-  const parts = Object.fromEntries(header.split(",").map((p) => p.split("=")));
-  const timestamp = parts["t"];
-  const expectedSig = parts["v1"];
+const stripe = new Stripe(STRIPE_SECRET_KEY, {
+  httpClient: Stripe.createFetchHttpClient(),
+});
+const cryptoProvider = Stripe.createSubtleCryptoProvider();
 
-  if (!timestamp || !expectedSig) {
-    throw new Error("Malformed Stripe-Signature header");
-  }
-
-  const tolerance = 300; // 5 minutes
-  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > tolerance) {
-    throw new Error("Stripe webhook timestamp too old");
-  }
-
-  const signedPayload = `${timestamp}.${payload}`;
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const sig = await crypto.subtle.sign(
-    "HMAC",
-    key,
-    new TextEncoder().encode(signedPayload),
-  );
-  const computed = Array.from(new Uint8Array(sig))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-
-  if (computed !== expectedSig) {
-    throw new Error("Stripe signature mismatch");
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Get supabase user_id from Stripe customer metadata
-// ---------------------------------------------------------------------------
-async function getUserIdFromCustomer(customerId: string): Promise<string | null> {
-  const res = await fetch(`https://api.stripe.com/v1/customers/${customerId}`, {
+function stripeGet(path: string) {
+  return fetch(`https://api.stripe.com/v1${path}`, {
     headers: { Authorization: `Bearer ${STRIPE_SECRET_KEY}` },
   });
-  if (!res.ok) return null;
-  const customer = await res.json();
-  return customer?.metadata?.supabase_user_id ?? null;
 }
 
-// ---------------------------------------------------------------------------
-// Safer upsert into subscriptions (explicit conflict on user_id)
-// ---------------------------------------------------------------------------
-async function upsertSubscription(data: Record<string, unknown>): Promise<void> {
-  const res = await fetch(
-    `${SUPABASE_URL}/rest/v1/subscriptions?on_conflict=user_id`,
+function countV1Signatures(header: string): number {
+  return header.split(",").filter((part) => part.trim().startsWith("v1=")).length;
+}
+
+function isLiveStatus(status: string | null | undefined): boolean {
+  return status === "active" || status === "trialing";
+}
+
+function planFromSubscription(subscription: Record<string, unknown> | null | undefined): string {
+  const items = subscription?.["items"] as { data?: Array<Record<string, unknown>> } | undefined;
+  const item = items?.data?.[0];
+  const price = item?.["price"] as Record<string, unknown> | string | undefined;
+  const plan = item?.["plan"] as Record<string, unknown> | undefined;
+  const priceObj = price && typeof price === "object" ? price : undefined;
+  const recurring = priceObj?.["recurring"] as Record<string, unknown> | undefined;
+  const interval = (recurring?.["interval"] || plan?.["interval"] || priceObj?.["interval"]) as string | undefined;
+  if (interval === "year") return "annual";
+  if (interval === "month") return "monthly";
+  return "pro";
+}
+
+/** Stripe API 2026-03-25.dahlia moved current_period_end onto subscription items. */
+function subscriptionPeriodEnd(subscription: Record<string, unknown> | null | undefined): number | null {
+  if (!subscription) return null;
+  const top = subscription["current_period_end"];
+  if (typeof top === "number") return top;
+  const items = subscription["items"] as { data?: Array<Record<string, unknown>> } | undefined;
+  const itemEnd = items?.data?.[0]?.["current_period_end"];
+  return typeof itemEnd === "number" ? itemEnd : null;
+}
+
+async function getCustomer(customerId: string): Promise<Record<string, unknown> | null> {
+  const res = await stripeGet(`/customers/${customerId}`);
+  if (!res.ok) return null;
+  return await res.json();
+}
+
+async function getUserIdFromCustomer(customerId: string): Promise<string | null> {
+  const customer = await getCustomer(customerId);
+  const metadata = customer?.["metadata"] as Record<string, string> | undefined;
+  if (metadata?.supabase_user_id) return metadata.supabase_user_id;
+
+  const storedRes = await fetch(
+    `${SUPABASE_URL}/rest/v1/subscriptions?stripe_customer_id=eq.${encodeURIComponent(customerId)}&select=user_id`,
     {
-      method: "POST",
       headers: {
         apikey: SUPABASE_SERVICE_ROLE_KEY,
         Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-        "Content-Type": "application/json",
-        Prefer: "resolution=merge-duplicates,return=minimal",
       },
-      body: JSON.stringify(data),
     },
   );
+  if (!storedRes.ok) return null;
+  const rows = await storedRes.json();
+  return rows?.[0]?.user_id ?? null;
+}
 
-  if (!res.ok) {
-    const err = await res.text();
-    throw new Error(`Supabase upsert failed: ${err}`);
+async function listCustomerIdsForUser(customerId: string, userId: string): Promise<string[]> {
+  const ids = new Set<string>([customerId]);
+  const query = encodeURIComponent(`metadata['supabase_user_id']:'${userId}'`);
+  const searchRes = await stripeGet(`/customers/search?query=${query}&limit=100`);
+  if (searchRes.ok) {
+    const json = await searchRes.json();
+    for (const c of json.data || []) {
+      if (c?.id) ids.add(c.id);
+    }
+  }
+
+  const customer = await getCustomer(customerId);
+  const email = typeof customer?.["email"] === "string" ? customer["email"] as string : "";
+  if (email) {
+    const emailRes = await stripeGet(`/customers?email=${encodeURIComponent(email)}&limit=100`);
+    if (emailRes.ok) {
+      const json = await emailRes.json();
+      for (const c of json.data || []) {
+        const metaId = c?.metadata?.supabase_user_id;
+        if (c?.id && (!metaId || metaId === userId)) ids.add(c.id);
+      }
+    }
+  }
+
+  const storedRes = await fetch(
+    `${SUPABASE_URL}/rest/v1/subscriptions?user_id=eq.${userId}&select=stripe_customer_id`,
+    {
+      headers: {
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+    },
+  );
+  if (storedRes.ok) {
+    const rows = await storedRes.json();
+    if (rows?.[0]?.stripe_customer_id) ids.add(rows[0].stripe_customer_id);
+  }
+  return [...ids];
+}
+
+async function findLiveSubscriptionForUser(
+  customerId: string,
+  userId: string,
+): Promise<Record<string, unknown> | null> {
+  for (const cid of await listCustomerIdsForUser(customerId, userId)) {
+    const res = await stripeGet(`/subscriptions?customer=${encodeURIComponent(cid)}&status=all&limit=100`);
+    if (!res.ok) continue;
+    const json = await res.json();
+    const live = (json.data || []).find((s: { status?: string }) => isLiveStatus(s.status));
+    if (live) return live;
+  }
+  return null;
+}
+
+async function retrieveSubscription(subscriptionId: string): Promise<Record<string, unknown> | null> {
+  const res = await stripeGet(`/subscriptions/${subscriptionId}`);
+  if (!res.ok) return null;
+  return await res.json();
+}
+
+// Write billing fields only. Never send grandfathered — Pro is also granted when that flag is true.
+async function writeSubscription(userId: string, data: Record<string, unknown>): Promise<void> {
+  const payload = { ...data };
+  delete payload.grandfathered;
+
+  const existingRes = await fetch(
+    `${SUPABASE_URL}/rest/v1/subscriptions?user_id=eq.${userId}&select=user_id,grandfathered`,
+    {
+      headers: {
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+    },
+  );
+  if (!existingRes.ok) {
+    const err = await existingRes.text();
+    throw new Error(`Supabase subscription lookup failed: ${err}`);
+  }
+  const rows = await existingRes.json();
+
+  if (rows?.[0]) {
+    const patchRes = await fetch(
+      `${SUPABASE_URL}/rest/v1/subscriptions?user_id=eq.${userId}`,
+      {
+        method: "PATCH",
+        headers: {
+          apikey: SUPABASE_SERVICE_ROLE_KEY,
+          Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          "Content-Type": "application/json",
+          Prefer: "return=minimal",
+        },
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!patchRes.ok) {
+      const err = await patchRes.text();
+      throw new Error(`Supabase subscription update failed: ${err}`);
+    }
+    return;
+  }
+
+  const insertRes = await fetch(`${SUPABASE_URL}/rest/v1/subscriptions`, {
+    method: "POST",
+    headers: {
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      "Content-Type": "application/json",
+      Prefer: "return=minimal",
+    },
+    body: JSON.stringify({ user_id: userId, ...payload }),
+  });
+  if (!insertRes.ok) {
+    const err = await insertRes.text();
+    throw new Error(`Supabase subscription insert failed: ${err}`);
   }
 }
 
-// ---------------------------------------------------------------------------
-// Main handler
-// ---------------------------------------------------------------------------
+async function upsertFromStripeSubscription(
+  userId: string,
+  customerId: string,
+  subscription: Record<string, unknown>,
+): Promise<void> {
+  let full = subscription;
+  if (!subscriptionPeriodEnd(subscription) || planFromSubscription(subscription) === "pro") {
+    const retrieved = await retrieveSubscription(String(subscription["id"]));
+    if (retrieved) full = retrieved;
+  }
+  const status = full["status"] as string;
+  const periodEnd = subscriptionPeriodEnd(full);
+  const trialEnd = full["trial_end"] as number | null;
+  await writeSubscription(userId, {
+    plan: isLiveStatus(status) ? planFromSubscription(full) : "free",
+    stripe_customer_id: (full["customer"] as string) || customerId,
+    stripe_subscription_id: full["id"],
+    status,
+    current_period_end: periodEnd
+      ? new Date(periodEnd * 1000).toISOString()
+      : null,
+    trial_ends_at: trialEnd
+      ? new Date(trialEnd * 1000).toISOString()
+      : null,
+  });
+}
+
+async function reconcileUserAccess(userId: string, customerId: string): Promise<void> {
+  const live = await findLiveSubscriptionForUser(customerId, userId);
+  if (live) {
+    await upsertFromStripeSubscription(userId, customerId, live);
+    console.log("Kept live subscription", live["id"], "for", userId);
+    return;
+  }
+
+  await writeSubscription(userId, {
+    plan: "free",
+    stripe_customer_id: customerId,
+    status: "canceled",
+    stripe_subscription_id: null,
+    current_period_end: null,
+    trial_ends_at: null,
+  });
+  console.log("No active/trialing subscription remains — downgraded", userId);
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") {
     return new Response("Method not allowed", { status: 405 });
@@ -94,29 +244,41 @@ Deno.serve(async (req: Request) => {
 
   const sigHeader = req.headers.get("stripe-signature");
   if (!sigHeader) {
+    console.error("Signature verification failed: missing Stripe-Signature header");
     return new Response(JSON.stringify({ error: "Missing Stripe-Signature header" }), {
       status: 400,
       headers: { "Content-Type": "application/json" },
     });
   }
 
-  const rawBody = await req.text();
-
-  try {
-    await verifyStripeSignature(rawBody, sigHeader, STRIPE_WEBHOOK_SECRET);
-  } catch (err) {
-    console.error("Signature verification failed:", err);
-    return new Response(JSON.stringify({ error: String(err) }), {
-      status: 400,
+  if (!STRIPE_WEBHOOK_SECRET) {
+    console.error("Signature verification failed: STRIPE_WEBHOOK_SECRET is not set");
+    return new Response(JSON.stringify({ error: "Webhook secret is not configured" }), {
+      status: 500,
       headers: { "Content-Type": "application/json" },
     });
   }
 
-  let event: { type: string; data: { object: Record<string, unknown> } };
+  const rawBody = await req.text();
+
+  let event: Stripe.Event;
   try {
-    event = JSON.parse(rawBody);
-  } catch {
-    return new Response(JSON.stringify({ error: "Invalid JSON" }), {
+    event = await stripe.webhooks.constructEventAsync(
+      rawBody,
+      sigHeader,
+      STRIPE_WEBHOOK_SECRET,
+      undefined,
+      cryptoProvider,
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("Signature verification failed:", {
+      reason: message,
+      v1SignatureCount: countV1Signatures(sigHeader),
+      secretConfigured: true,
+      secretLooksLikeWhsec: STRIPE_WEBHOOK_SECRET.startsWith("whsec_"),
+    });
+    return new Response(JSON.stringify({ error: message }), {
       status: 400,
       headers: { "Content-Type": "application/json" },
     });
@@ -125,9 +287,12 @@ Deno.serve(async (req: Request) => {
   try {
     switch (event.type) {
       case "checkout.session.completed": {
-        const session = event.data.object;
+        const session = event.data.object as unknown as Record<string, unknown>;
         const customerId = session["customer"] as string;
-        const subscriptionId = session["subscription"] as string;
+        if (!customerId) {
+          console.error("checkout.session.completed missing customer");
+          break;
+        }
 
         const userId = await getUserIdFromCustomer(customerId);
         if (!userId) {
@@ -135,66 +300,19 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
-        const subRes = await fetch(
-          `https://api.stripe.com/v1/subscriptions/${subscriptionId}`,
-          { headers: { Authorization: `Bearer ${STRIPE_SECRET_KEY}` } },
-        );
-        const subscription = subRes.ok ? await subRes.json() : null;
-
-        await upsertSubscription({
-          user_id: userId,
-          plan: "pro",
-          status: subscription?.status ?? "active",
-          stripe_customer_id: customerId,
-          stripe_subscription_id: subscriptionId,
-          trial_ends_at: subscription?.trial_end
-            ? new Date(subscription.trial_end * 1000).toISOString()
-            : null,
-          current_period_end: subscription?.current_period_end
-            ? new Date(subscription.current_period_end * 1000).toISOString()
-            : null,
-        });
-
-        console.log("checkout.session.completed — activated", userId);
+        await reconcileUserAccess(userId, customerId);
+        console.log("checkout.session.completed — reconciled", userId);
         break;
       }
 
-      case "customer.subscription.updated": {
-        const sub = event.data.object;
-        const customerId = sub["customer"] as string;
-        const subscriptionId = sub["id"] as string;
-        const status = sub["status"] as string;
-        const periodEnd = sub["current_period_end"] as number | null;
-        const trialEnd = sub["trial_end"] as number | null;
-
-        const userId = await getUserIdFromCustomer(customerId);
-        if (!userId) {
-          console.error("No supabase_user_id on Stripe customer", customerId);
-          break;
-        }
-
-        // Keep the real Stripe status instead of collapsing to "free"
-        await upsertSubscription({
-          user_id: userId,
-          plan: status === "active" || status === "trialing" ? "pro" : "free",
-          stripe_customer_id: customerId,
-          stripe_subscription_id: subscriptionId,
-          status, // preserve real status (active, trialing, past_due, canceled, etc.)
-          current_period_end: periodEnd
-            ? new Date(periodEnd * 1000).toISOString()
-            : null,
-          trial_ends_at: trialEnd
-            ? new Date(trialEnd * 1000).toISOString()
-            : null,
-        });
-
-        console.log("customer.subscription.updated — status:", status, userId);
-        break;
-      }
-
+      case "customer.subscription.updated":
       case "customer.subscription.deleted": {
-        const sub = event.data.object;
+        const sub = event.data.object as unknown as Record<string, unknown>;
         const customerId = sub["customer"] as string;
+        if (!customerId) {
+          console.error(event.type, "missing customer");
+          break;
+        }
 
         const userId = await getUserIdFromCustomer(customerId);
         if (!userId) {
@@ -202,17 +320,8 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
-        await upsertSubscription({
-          user_id: userId,
-          plan: "free",
-          stripe_customer_id: customerId,
-          status: "canceled",
-          stripe_subscription_id: null,
-          current_period_end: null,
-          trial_ends_at: null,
-        });
-
-        console.log("customer.subscription.deleted — set to canceled", userId);
+        await reconcileUserAccess(userId, customerId);
+        console.log(event.type, "— reconciled", userId, "event status:", sub["status"]);
         break;
       }
 

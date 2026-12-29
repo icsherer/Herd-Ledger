@@ -1,7 +1,7 @@
 # Herd Ledger — PROJECT.md
 
 ## Project Overview
-Herd Ledger (herdledger.app) is a React/Vite + Supabase livestock management app for ranchers. Supports cattle, horses, sheep, goats, pigs, poultry and more. Tracks animals, gestation, pastures, expenses, sales, tasks, journal notes, and feeder programs. Wrapped with Capacitor for iOS and Android. Monetized via Stripe ($9.99/mo, $79.99/yr, 14-day trial).
+Herd Ledger (herdledger.app) is a React/Vite + Supabase livestock management app for ranchers. Supports cattle, horses, sheep, goats, pigs, poultry and more. Tracks animals, gestation, pastures, expenses, sales, tasks, journal notes, and feeder programs. Wrapped with Capacitor for iOS and Android. Monetized via Stripe ($9.99/mo, $79.99/yr, 30-day trial).
 
 ## Tech Stack
 - **Framework**: React 19 + Vite 7
@@ -149,7 +149,7 @@ Confirm Bred auto-creates a gestation record using the heat's `observedDate` as 
 
 ## Stripe / Billing
 - **Entity**: North Shore Ventures LLC
-- **Plans**: $9.99/month, $79.99/year — both include 14-day free trial
+- **Plans**: $9.99/month, $79.99/year — both include 30-day free trial
 - **Hard limit**: 10 animals for free/trial users (enforced in App.jsx)
 - **Grandfathered**: 24 users on legacy free access
 - **Portal**: Stripe Customer Portal enabled — users manage/cancel via `get-portal-session` edge function

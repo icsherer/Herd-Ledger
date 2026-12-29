@@ -37,6 +37,8 @@ export default function Account({ user, subscription }) {
     ? "Pro Annual"
     : sub.plan === "monthly"
     ? "Pro Monthly"
+    : (sub.plan === "pro" || sub.status === "active" || sub.status === "trialing")
+    ? "Pro"
     : "Free";
 
   let statusLabel;
@@ -212,7 +214,7 @@ export default function Account({ user, subscription }) {
               fontSize: "14px",
               color: "var(--ink)",
             }}>
-              <strong style={{ color: "var(--brass)" }}>Try free for 14 days</strong>
+              <strong style={{ color: "var(--brass)" }}>Try free for 30 days</strong>
               {" "}— then choose a plan below. Cancel anytime.
             </div>
 

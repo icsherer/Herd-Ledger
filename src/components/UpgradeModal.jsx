@@ -94,7 +94,7 @@ export default function UpgradeModal({ user, onClose }) {
             fontSize: "14px",
             color: "var(--ink)",
           }}>
-            <strong style={{ color: "var(--brass)" }}>Try free for 14 days</strong>
+            <strong style={{ color: "var(--brass)" }}>Try free for 30 days</strong>
             {" "}— then choose a plan below. Cancel anytime.
           </div>
 

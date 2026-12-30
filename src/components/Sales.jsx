@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { fmt, getAnimalName, formatCompactDollar } from "../lib/helpers.js";
+import { buildScheduleFCsv } from "../lib/scheduleFExport.js";
 import { SPECIES } from "../lib/constants.js";
 import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
 import { Card, Btn, Input, Select, SectionTitle, Textarea } from "./ui.jsx";
@@ -282,69 +283,7 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ex
   }
 
   function exportScheduleF() {
-    const rows = [];
-    soldAnimals.forEach(a => {
-      if (a.excludeFromReports) return;
-      if (!a.sale?.dateSold) return;
-      const amt = Number(a.sale?.pricePerHead) || 0;
-      if (amt === 0) return;
-      rows.push({
-        date: a.sale.dateSold,
-        description: `Livestock sale — ${getAnimalName(a)}${a.species ? ` ${a.species}` : ""}`,
-        category: "Livestock Sales",
-        amount: amt,
-        animalTag: a.tag || "",
-        notes: a.sale?.notes || "",
-      });
-    });
-    (loadSales || []).forEach(l => {
-      const amt = Number(l.totalAmount) || 0;
-      if (!l.date || amt === 0) return;
-      rows.push({
-        date: l.date,
-        description: `Load sale — ${l.headCount || 0} head ${l.species || ""}${l.buyerName ? ` to ${l.buyerName}` : ""}`,
-        category: "Livestock Sales",
-        amount: amt,
-        animalTag: "",
-        notes: l.notes || "",
-      });
-    });
-    (animals || []).filter(a => !a.excludeFromReports && a.acquisitionType === "Purchased" && a.purchasePrice != null && a.purchasePrice > 0).forEach(a => {
-      rows.push({
-        date: a.purchaseDate || "",
-        description: `Purchase — ${getAnimalName(a)}${a.species ? ` ${a.species}` : ""}${a.purchasedFrom ? ` from ${a.purchasedFrom}` : ""}`,
-        category: "Livestock Purchased",
-        amount: -(Number(a.purchasePrice) || 0),
-        animalTag: a.tag || "",
-        notes: "",
-      });
-    });
-    (expenses || []).forEach(e => {
-      const amt = -(Number(e.amount) || 0);
-      if (amt === 0) return;
-      let category = "Other Farm Expense";
-      const cat = (e.category || "").toLowerCase();
-      if (cat.includes("feed")) category = "Feed Expense";
-      else if (cat.includes("vet") || cat.includes("medic")) category = "Veterinary";
-      rows.push({
-        date: e.date || "",
-        description: (e.description || e.category || "Expense").slice(0, 200),
-        category,
-        amount: amt,
-        animalTag: e.animalId ? ((animals || []).find(a => a.id === e.animalId)?.tag || "") : "",
-        notes: e.notes || "",
-      });
-    });
-    rows.sort((a, b) => (a.date || "").localeCompare(b.date || ""));
-    const headers = ["Date", "Description", "Category", "Amount", "Animal Tag", "Notes"];
-    const csv = [headers.join(","), ...rows.map(r => [
-      r.date,
-      `"${String(r.description).replace(/"/g, '""')}"`,
-      r.category,
-      r.amount,
-      r.animalTag,
-      `"${String(r.notes || "").replace(/"/g, '""')}"`,
-    ].join(","))].join("\r\n");
+    const csv = buildScheduleFCsv({ animals, loadSales, expenses });
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");

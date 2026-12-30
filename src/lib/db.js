@@ -1,6 +1,7 @@
 // src/lib/db.js
 import { supabase } from '../supabase';
 import { DEFAULT_SETTINGS, DEFAULT_TAB_VISIBILITY } from './constants';
+import { expenseVendorPayee, mergeLegacyExpenseVendors } from './expenseVendor.js';
 
 // ── LOAD ──────────────────────────────────────────────────────────────────────
 
@@ -25,11 +26,11 @@ export async function loadAllData(userId) {
   const settingsRow       = data?.user_settings;
   const offspringRawData  = data?.offspring;
 
-  return buildResult({
+  return withRecoveredExpenseVendors(userId, buildResult({
     animalsRows, tasksRows, gestRows, contactRows, expenseRows,
     feederRows, salesRows, notesRows, pastureRows, feedLogRows,
     settingsRow, offspringRawData,
-  });
+  }));
 }
 
 async function loadAllDataFallback(userId) {
@@ -71,11 +72,27 @@ async function loadAllDataFallback(userId) {
     { data: settingsRow },
     { data: offspringRaw },
   ] = results;
-  return buildResult({
+  return withRecoveredExpenseVendors(userId, buildResult({
     animalsRows, tasksRows, gestRows, contactRows, expenseRows,
     feederRows, salesRows, notesRows, pastureRows, feedLogRows,
     settingsRow, offspringRawData: offspringRaw?.data,
-  });
+  }));
+}
+
+async function withRecoveredExpenseVendors(userId, result) {
+  try {
+    const { data, error } = await supabase
+      .from('user_data')
+      .select('data')
+      .eq('user_id', userId)
+      .eq('key', 'expenses')
+      .maybeSingle();
+    if (error || !Array.isArray(data?.data)) return result;
+    return { ...result, expenses: mergeLegacyExpenseVendors(result.expenses, data.data) };
+  } catch (err) {
+    console.error('[DB] legacy expense vendor recovery failed:', err);
+    return result;
+  }
 }
 
 function sanitizeAnimals(animals) {
@@ -161,7 +178,7 @@ function buildResult({ animalsRows, tasksRows, gestRows, contactRows, expenseRow
   const expenses = (expenseRows || []).filter(r => !r.deleted_at).map(r => ({
     id: r.id, date: r.date, amount: r.amount != null ? Number(r.amount) : undefined,
     animalId: r.animal_id, category: r.category, description: r.description,
-    vendorPayee: r.vendor_payee || undefined,
+    vendorPayee: expenseVendorPayee(r) || undefined,
     notes: r.notes || undefined,
     pastureName: r.pasture_name || undefined,
   }));
@@ -398,7 +415,7 @@ export async function persistExpenses(userId, expenses) {
     id: e.id, user_id: userId, date: e.date || null, amount: e.amount ?? null,
     animal_id: e.animalId ?? null, category: e.category ?? null,
     description: e.description ?? null,
-    vendor_payee: (e.vendorPayee || "").trim() || null,
+    vendor_payee: expenseVendorPayee(e) || null,
     notes: (e.notes || "").trim() || null,
     pasture_name: (e.pastureName || "").trim() || null,
     updated_at: new Date().toISOString(),

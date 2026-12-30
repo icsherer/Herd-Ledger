@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { supabase } from "../supabase";
+import { isNativeApp } from "../lib/platform.js";
+import { getPasswordResetRedirectTo, clearPasswordRecovery } from "../lib/passwordReset.js";
 
 const AUTH_STYLES = {
   page: { minHeight: "100vh", background: "#1B3A2B", display: "flex", alignItems: "center", justifyContent: "center", padding: "24px" },
@@ -32,7 +34,9 @@ export default function Auth({ onContinueAsGuest }) {
   async function handleForgotSubmit(e) {
     e.preventDefault();
     setLoading(true); setError(""); setMessage("");
-    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: "https://herdledger.app/reset" });
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: getPasswordResetRedirectTo({ native: isNativeApp() }),
+    });
     if (error) setError(error.message);
     else setMessage("Check your email for a reset link.");
     setLoading(false);
@@ -121,6 +125,7 @@ export function ResetPasswordPage() {
     if (error) setError(error.message);
     else {
       setSuccess(true);
+      clearPasswordRecovery();
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
       window.location.reload();
     }

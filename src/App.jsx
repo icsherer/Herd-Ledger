@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import "./App.css";
 import { supabase } from "./supabase";
 import Auth, { ResetPasswordPage } from "./components/Auth.jsx";
+import { isPasswordRecoveryPending, subscribePasswordRecovery, listenForPasswordRecoveryUrl } from "./lib/passwordReset.js";
 import { GLOBAL_CSS, USER_DATA_KEYS, GUEST_STORAGE_KEY, GUEST_USER, DEFAULT_TAB_VISIBILITY, DEFAULT_SETTINGS } from "./lib/constants.js";
 import { getMoonPhase, getSeason, isFemale, cleanupOrphanedRecords } from "./lib/helpers.js";
 import {
@@ -219,6 +220,7 @@ function Nav({ tab, setTab, hideGestationTab, settings }) {
 // ── App ───────────────────────────────────────────────────────────────────────
 export default function App() {
   const [user, setUser] = useState(null);
+  const [passwordRecovery, setPasswordRecovery] = useState(() => isPasswordRecoveryPending());
   const [tab, setTab] = useState("dashboard");
   const [animalsSearch, setAnimalsSearch] = useState("");
   const [animalsFilterHeatDue, setAnimalsFilterHeatDue] = useState(false);
@@ -324,6 +326,16 @@ export default function App() {
       });
     });
     return () => authListener.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (isPasswordRecoveryPending()) setPasswordRecovery(true);
+    const unsubscribe = subscribePasswordRecovery(setPasswordRecovery);
+    const stopListening = listenForPasswordRecoveryUrl();
+    return () => {
+      unsubscribe();
+      stopListening();
+    };
   }, []);
 
   useEffect(() => {
@@ -687,10 +699,11 @@ export default function App() {
     return <Privacy />;
   }
 
+  if (passwordRecovery) {
+    return <ResetPasswordPage />;
+  }
+
   if (user === null) {
-    if (typeof window !== "undefined" && window.location.hash.includes("type=recovery")) {
-      return <ResetPasswordPage />;
-    }
     return <Auth onLogin={() => {}} onContinueAsGuest={() => setUser(GUEST_USER)} />;
   }
 

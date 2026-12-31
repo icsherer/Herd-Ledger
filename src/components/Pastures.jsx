@@ -4,11 +4,13 @@ import { getAnimalName, fmt, getBreedingMaleInPasture, getEligibleFemalesForRunn
 import { Card, Btn, Input, PastureCombo, SectionTitle, Select, Textarea } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
+import { saveHayLot, logHayTransaction, deleteHayTransaction } from "../lib/db.js";
+import { isHayFeedType, syncPastureHayFeed } from "../lib/hayInventory.js";
 
 const FEED_TYPES = ["Hay Bale", "Round Bale", "Square Bale", "Grain", "Supplement", "Other"];
 
 // ── Pastures ───────────────────────────────────────────────────────────────────
-export default function Pastures({ animals, setAnimals, pastures, setPastures, pastureBaleCounts = {}, setPastureBaleCounts, pastureFeedLogs = {}, setPastureFeedLogs, setExpenses, setTab, setViewingAnimal, feederPrograms, gestations, setGestations, setNotes }) {
+export default function Pastures({ animals, setAnimals, pastures, setPastures, pastureBaleCounts = {}, setPastureBaleCounts, pastureFeedLogs = {}, setPastureFeedLogs, setExpenses, setTab, setViewingAnimal, feederPrograms, gestations, setGestations, setNotes, hayLots = [], setHayLots, hayLogs = [], setHayLogs, user }) {
   const [showAddPasture, setShowAddPasture] = useState(false);
   const [newPastureName, setNewPastureName] = useState("");
   const [runningWithBullPrompt, setRunningWithBullPrompt] = useState(null);
@@ -150,7 +152,20 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
     return expectedDays > 0 && daysSince >= expectedDays;
   }
 
-  function submitLogFeed() {
+  async function persistHaySync(syncResult) {
+    if (!user || user.isGuest || !syncResult) return;
+    for (const lot of syncResult.changedLots || []) {
+      await saveHayLot(user.id, lot);
+    }
+    for (const log of syncResult.newLogs || []) {
+      await logHayTransaction(user.id, log);
+    }
+    for (const log of syncResult.removedLogs || []) {
+      await deleteHayTransaction(user.id, log.id);
+    }
+  }
+
+  async function submitLogFeed() {
     if (!logFeedPasture || !setPastureFeedLogs) return;
     const qty = parseInt(feedForm.quantity, 10);
     if (!Number.isFinite(qty) || qty < 1) return;
@@ -186,6 +201,22 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
         notes,
         daysLasted,
       };
+      const haySync = setHayLots && setHayLogs
+        ? syncPastureHayFeed({
+          hayLots,
+          hayLogs,
+          previousEntry: existing,
+          nextEntry: updatedEntry,
+          pastureName: logFeedPasture,
+        })
+        : null;
+      try {
+        if (haySync) await persistHaySync(haySync);
+      } catch (err) {
+        console.error("[Pastures] hay inventory sync failed:", err);
+        window.alert("Feed was not saved because hay inventory could not be updated. Check your connection and try again.");
+        return;
+      }
       if (setExpenses && existing.expenseId) {
         if (costNum > 0) {
           setExpenses(prev => prev.map(exp => exp.id !== existing.expenseId ? exp : {
@@ -204,6 +235,10 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
         setExpenses(prev => [...prev, { id: expId, date, category: "Feed", amount: costNum, description: `${logFeedPasture} – ${feedType}`, pastureName: logFeedPasture }]);
         updatedEntry.expenseId = expId;
       }
+      if (haySync && setHayLots && setHayLogs) {
+        setHayLots(haySync.hayLots);
+        setHayLogs(haySync.hayLogs);
+      }
       setPastureFeedLogs(prev => ({
         ...prev,
         [logFeedPasture]: (prev[logFeedPasture] || []).map(e => e.id === editingFeedEntryId ? updatedEntry : e),
@@ -211,9 +246,33 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
       setEditingFeedEntryId(null);
     } else {
       const entryId = Date.now().toString();
-      let expenseId;
+      const entry = {
+        id: entryId,
+        feedType,
+        quantity: qty,
+        cost: costNum > 0 ? costNum : undefined,
+        date,
+        notes,
+      };
+      const haySync = setHayLots && setHayLogs && isHayFeedType(feedType)
+        ? syncPastureHayFeed({
+          hayLots,
+          hayLogs,
+          previousEntry: null,
+          nextEntry: entry,
+          pastureName: logFeedPasture,
+        })
+        : null;
+      try {
+        if (haySync) await persistHaySync(haySync);
+      } catch (err) {
+        console.error("[Pastures] hay inventory sync failed:", err);
+        window.alert("Feed was not saved because hay inventory could not be updated. Check your connection and try again.");
+        return;
+      }
       if (setExpenses && costNum > 0) {
-        expenseId = "exp-" + Date.now();
+        const expenseId = "exp-" + Date.now();
+        entry.expenseId = expenseId;
         setExpenses(prev => [...prev, {
           id: expenseId,
           date,
@@ -223,15 +282,10 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
           pastureName: logFeedPasture,
         }]);
       }
-      const entry = {
-        id: entryId,
-        feedType,
-        quantity: qty,
-        cost: costNum > 0 ? costNum : undefined,
-        date,
-        notes,
-        expenseId,
-      };
+      if (haySync && setHayLots && setHayLogs) {
+        setHayLots(haySync.hayLots);
+        setHayLogs(haySync.hayLogs);
+      }
       setPastureFeedLogs(prev => ({
         ...prev,
         [logFeedPasture]: [...(prev[logFeedPasture] || []), entry],
@@ -254,8 +308,28 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
     setEditingFeedEntryId(entry.id);
   }
 
-  function deleteFeedEntry(pastureName, entry) {
+  async function deleteFeedEntry(pastureName, entry) {
     if (!setPastureFeedLogs) return;
+    const haySync = setHayLots && setHayLogs
+      ? syncPastureHayFeed({
+        hayLots,
+        hayLogs,
+        previousEntry: entry,
+        nextEntry: null,
+        pastureName,
+      })
+      : null;
+    try {
+      if (haySync) await persistHaySync(haySync);
+    } catch (err) {
+      console.error("[Pastures] hay inventory restore failed:", err);
+      window.alert("Feed was not deleted because hay inventory could not be updated. Check your connection and try again.");
+      return;
+    }
+    if (haySync && setHayLots && setHayLogs) {
+      setHayLots(haySync.hayLots);
+      setHayLogs(haySync.hayLogs);
+    }
     setPastureFeedLogs(prev => ({
       ...prev,
       [pastureName]: (prev[pastureName] || []).filter(e => e.id !== entry.id),

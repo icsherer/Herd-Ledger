@@ -612,7 +612,10 @@ export async function saveHayLot(userId, lot) {
     home_grown: lot.homeGrown || false,
     cutting_number: lot.cuttingNumber || null,
   }, { onConflict: 'id' });
-  if (error) console.error('[DB] saveHayLot error:', error);
+  if (error) {
+    console.error('[DB] saveHayLot error:', error);
+    throw error;
+  }
 }
 
 export async function logHayTransaction(userId, log) {
@@ -621,7 +624,10 @@ export async function logHayTransaction(userId, log) {
     quantity: log.quantity, date: log.date || null,
     pasture_id: log.pastureId || null, notes: log.notes || null,
   });
-  if (error) console.error('[DB] logHayTransaction error:', error);
+  if (error) {
+    console.error('[DB] logHayTransaction error:', error);
+    throw error;
+  }
 }
 
 export async function updateHayTransaction(userId, log) {
@@ -629,13 +635,28 @@ export async function updateHayTransaction(userId, log) {
     lot_id: log.lotId, action: log.action, quantity: log.quantity,
     date: log.date || null, pasture_id: log.pastureId || null, notes: log.notes || null,
   }).eq('id', log.id).eq('user_id', userId);
-  if (error) console.error('[DB] updateHayTransaction error:', error);
+  if (error) {
+    console.error('[DB] updateHayTransaction error:', error);
+    throw error;
+  }
+}
+
+export async function deleteHayTransaction(userId, logId) {
+  const { error } = await supabase.from('hay_inventory_logs').delete()
+    .eq('id', logId).eq('user_id', userId);
+  if (error) {
+    console.error('[DB] deleteHayTransaction error:', error);
+    throw error;
+  }
 }
 
 export async function deleteHayLot(userId, lotId) {
   const { error } = await supabase.from('hay_inventory_lots').delete()
     .eq('id', lotId).eq('user_id', userId);
-  if (error) console.error('[DB] deleteHayLot error:', error);
+  if (error) {
+    console.error('[DB] deleteHayLot error:', error);
+    throw error;
+  }
 }
 
 export async function loadSubscription(userId) {

@@ -38,8 +38,36 @@ export function logToEditForm(log) {
     quantity: String(log.quantity ?? ""),
     date: log.date || "",
     pastureId: log.pastureId || "",
-    notes: log.notes || "",
+    notes: displayHayLogNotes(log.notes) || "",
   };
+}
+
+export const PASTURE_FEED_NOTE_PREFIX = "pastureFeed:";
+
+export function isHayFeedType(feedType) {
+  return feedType === "Hay Bale" || feedType === "Round Bale" || feedType === "Square Bale";
+}
+
+export function baleTypeForFeedType(feedType) {
+  if (feedType === "Round Bale") return "round";
+  if (feedType === "Square Bale") return "square";
+  return null;
+}
+
+export function pastureFeedHayLogNote(feedEntryId, userNotes) {
+  const token = `${PASTURE_FEED_NOTE_PREFIX}${feedEntryId}`;
+  const extra = String(userNotes || "").trim();
+  return extra ? `${token} ${extra}` : token;
+}
+
+export function hayLogPastureFeedId(notes) {
+  const match = String(notes || "").match(/^pastureFeed:(\S+)/);
+  return match ? match[1] : null;
+}
+
+export function displayHayLogNotes(notes) {
+  const text = String(notes || "").replace(/^pastureFeed:\S+\s*/, "").trim();
+  return text || null;
 }
 
 export function inventoryTotals(hayLots) {
@@ -110,4 +138,141 @@ export function applyHayLogEdit({ lot, log, form, sanitizeDate }) {
   };
 
   return { lot: nextLot, log: nextLog };
+}
+
+function lotSortForDeduction(a, b, pastureName) {
+  const aMatch = pastureName && a.pastureId === pastureName ? 0 : 1;
+  const bMatch = pastureName && b.pastureId === pastureName ? 0 : 1;
+  if (aMatch !== bMatch) return aMatch - bMatch;
+  return String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
+}
+
+export function deductHayFromLots(hayLots, { quantity, baleType, pastureName }) {
+  let remaining = Math.max(0, Number(quantity) || 0);
+  const deductions = [];
+  const nextLots = (hayLots || []).map(lot => ({ ...lot }));
+  const ordered = [...nextLots].sort((a, b) => lotSortForDeduction(a, b, pastureName));
+
+  for (const lot of ordered) {
+    if (remaining <= 0) break;
+    if (lot.type === "Straw") continue;
+    if (baleType && lot.baleType !== baleType) continue;
+    const available = Number(lot.quantity) || 0;
+    if (available <= 0) continue;
+    const take = Math.min(available, remaining);
+    const idx = nextLots.findIndex(l => l.id === lot.id);
+    nextLots[idx] = { ...nextLots[idx], quantity: available - take };
+    deductions.push({ lotId: lot.id, quantity: take });
+    remaining -= take;
+  }
+
+  return {
+    lots: nextLots,
+    deductions,
+    deducted: (Number(quantity) || 0) - remaining,
+  };
+}
+
+export function linkedHayLogsForPastureFeed(hayLogs, feedEntryId) {
+  const id = String(feedEntryId);
+  return (hayLogs || []).filter(log => hayLogPastureFeedId(log.notes) === id);
+}
+
+export function reversePastureHayFeed({ hayLots, hayLogs, feedEntryId }) {
+  const linked = linkedHayLogsForPastureFeed(hayLogs, feedEntryId);
+  const nextLots = (hayLots || []).map(lot => ({ ...lot }));
+  for (const log of linked) {
+    const idx = nextLots.findIndex(l => l.id === log.lotId);
+    if (idx === -1) continue;
+    nextLots[idx] = {
+      ...nextLots[idx],
+      quantity: (Number(nextLots[idx].quantity) || 0) + (Number(log.quantity) || 0),
+    };
+  }
+  return {
+    hayLots: nextLots,
+    hayLogs: (hayLogs || []).filter(log => hayLogPastureFeedId(log.notes) !== String(feedEntryId)),
+    restoredLogs: linked,
+  };
+}
+
+export function applyPastureHayFeed({ hayLots, hayLogs, feedEntry, pastureName, createId }) {
+  if (!feedEntry || !isHayFeedType(feedEntry.feedType)) {
+    return { hayLots: hayLots || [], hayLogs: hayLogs || [], newLogs: [], changedLots: [] };
+  }
+  const { lots, deductions } = deductHayFromLots(hayLots, {
+    quantity: feedEntry.quantity,
+    baleType: baleTypeForFeedType(feedEntry.feedType),
+    pastureName,
+  });
+  const makeId = typeof createId === "function" ? createId : () => crypto.randomUUID();
+  const newLogs = deductions.map(d => ({
+    id: makeId(),
+    lotId: d.lotId,
+    action: "usage",
+    quantity: d.quantity,
+    date: feedEntry.date || null,
+    pastureId: pastureName || null,
+    notes: pastureFeedHayLogNote(feedEntry.id, feedEntry.notes),
+  }));
+  const previous = hayLots || [];
+  return {
+    hayLots: lots,
+    hayLogs: [...newLogs, ...(hayLogs || [])],
+    newLogs,
+    changedLots: lots.filter(lot => {
+      const prev = previous.find(p => p.id === lot.id);
+      return prev && Number(prev.quantity) !== Number(lot.quantity);
+    }),
+  };
+}
+
+export function syncPastureHayFeed({ hayLots, hayLogs, previousEntry, nextEntry, pastureName, createId }) {
+  const linked = previousEntry ? linkedHayLogsForPastureFeed(hayLogs, previousEntry.id) : [];
+  let lots = hayLots || [];
+  let logs = hayLogs || [];
+  let removedLogs = [];
+
+  if (linked.length > 0) {
+    const reversed = reversePastureHayFeed({ hayLots: lots, hayLogs: logs, feedEntryId: previousEntry.id });
+    lots = reversed.hayLots;
+    logs = reversed.hayLogs;
+    removedLogs = reversed.restoredLogs;
+  } else if (previousEntry) {
+    // Historical pasture logs were never linked to inventory. Leave totals unchanged.
+    return { hayLots: lots, hayLogs: logs, newLogs: [], removedLogs: [], changedLots: [] };
+  }
+
+  if (!nextEntry || !isHayFeedType(nextEntry.feedType)) {
+    const previous = hayLots || [];
+    return {
+      hayLots: lots,
+      hayLogs: logs,
+      newLogs: [],
+      removedLogs,
+      changedLots: lots.filter(lot => {
+        const prev = previous.find(p => p.id === lot.id);
+        return prev && Number(prev.quantity) !== Number(lot.quantity);
+      }),
+    };
+  }
+
+  const applied = applyPastureHayFeed({
+    hayLots: lots,
+    hayLogs: logs,
+    feedEntry: nextEntry,
+    pastureName,
+    createId,
+  });
+  const previous = hayLots || [];
+  return {
+    hayLots: applied.hayLots,
+    hayLogs: applied.hayLogs,
+    newLogs: applied.newLogs,
+    removedLogs,
+    changedLots: applied.hayLots.filter(lot => {
+      const prev = previous.find(p => p.id === lot.id);
+      return !prev || Number(prev.quantity) !== Number(lot.quantity);
+    }),
+  };
 }

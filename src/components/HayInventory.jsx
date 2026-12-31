@@ -7,6 +7,9 @@ import { saveHayLot, logHayTransaction, updateHayTransaction, deleteHayLot } fro
 import {
   BALE_DEFAULTS,
   applyHayLogEdit,
+  displayHayLogNotes,
+  hayLogPastureFeedId,
+  pastureFeedHayLogNote,
   emptyDelivery,
   emptyUsage,
   inventoryTotals,
@@ -89,14 +92,19 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
       pastureId: deliveryForm.pastureId || null,
       notes: deliveryForm.notes || null,
     };
-    if (user && !user.isGuest) {
-      await saveHayLot(user.id, lot);
-      await logHayTransaction(user.id, log);
+    try {
+      if (user && !user.isGuest) {
+        await saveHayLot(user.id, lot);
+        await logHayTransaction(user.id, log);
+      }
+      setHayLots(prev => [lot, ...prev]);
+      setHayLogs(prev => [log, ...prev]);
+      resetDeliveryForm();
+      setShowDelivery(false);
+    } catch (err) {
+      console.error("[Hay] save delivery failed:", err);
+      window.alert("Could not save this hay delivery. Check your connection and try again.");
     }
-    setHayLots(prev => [lot, ...prev]);
-    setHayLogs(prev => [log, ...prev]);
-    resetDeliveryForm();
-    setShowDelivery(false);
     setSaving(false);
   }
 
@@ -106,12 +114,17 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
     const updatedLot = lotFromEditForm(existingLot, editForm);
     if (!updatedLot) return;
     setSaving(true);
-    if (user && !user.isGuest) {
-      await saveHayLot(user.id, updatedLot);
+    try {
+      if (user && !user.isGuest) {
+        await saveHayLot(user.id, updatedLot);
+      }
+      setHayLots(prev => prev.map(l => l.id === editingLotId ? updatedLot : l));
+      cancelLotEdit();
+      setExpandedLotId(null);
+    } catch (err) {
+      console.error("[Hay] save lot edit failed:", err);
+      window.alert("Could not save this hay lot. Check your connection and try again.");
     }
-    setHayLots(prev => prev.map(l => l.id === editingLotId ? updatedLot : l));
-    cancelLotEdit();
-    setExpandedLotId(null);
     setSaving(false);
   }
 
@@ -127,16 +140,25 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
       sanitizeDate,
     });
     if (!result) return;
+    const pastureFeedId = hayLogPastureFeedId(existingLog.notes);
+    if (pastureFeedId) {
+      result.log.notes = pastureFeedHayLogNote(pastureFeedId, logEditForm.notes);
+    }
     setSaving(true);
-    if (user && !user.isGuest) {
-      await updateHayTransaction(user.id, result.log);
-      if (result.lot) await saveHayLot(user.id, result.lot);
+    try {
+      if (user && !user.isGuest) {
+        if (result.lot) await saveHayLot(user.id, result.lot);
+        await updateHayTransaction(user.id, result.log);
+      }
+      setHayLogs(prev => prev.map(l => l.id === editingLogId ? result.log : l));
+      if (result.lot) {
+        setHayLots(prev => prev.map(l => l.id === result.lot.id ? result.lot : l));
+      }
+      cancelLogEdit();
+    } catch (err) {
+      console.error("[Hay] save log edit failed:", err);
+      window.alert("Could not save this hay transaction. Check your connection and try again.");
     }
-    setHayLogs(prev => prev.map(l => l.id === editingLogId ? result.log : l));
-    if (result.lot) {
-      setHayLots(prev => prev.map(l => l.id === result.lot.id ? result.lot : l));
-    }
-    cancelLogEdit();
     setSaving(false);
   }
 
@@ -157,24 +179,34 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
       pastureId: usageForm.pastureId || null,
       notes: usageForm.notes || null,
     };
-    if (user && !user.isGuest) {
-      await saveHayLot(user.id, updatedLot);
-      await logHayTransaction(user.id, log);
+    try {
+      if (user && !user.isGuest) {
+        await saveHayLot(user.id, updatedLot);
+        await logHayTransaction(user.id, log);
+      }
+      setHayLots(prev => prev.map(l => l.id === usageLotId ? updatedLot : l));
+      setHayLogs(prev => [log, ...prev]);
+      resetUsageForm();
+      setUsageLotId(null);
+      setExpandedLotId(null);
+    } catch (err) {
+      console.error("[Hay] log usage failed:", err);
+      window.alert("Could not save hay usage. Check your connection and try again.");
     }
-    setHayLots(prev => prev.map(l => l.id === usageLotId ? updatedLot : l));
-    setHayLogs(prev => [log, ...prev]);
-    resetUsageForm();
-    setUsageLotId(null);
-    setExpandedLotId(null);
     setSaving(false);
   }
 
   async function handleDeleteLot(lotId) {
     if (!window.confirm("Delete this lot? Transaction history will be preserved.")) return;
-    if (user && !user.isGuest) {
-      await deleteHayLot(user.id, lotId);
+    try {
+      if (user && !user.isGuest) {
+        await deleteHayLot(user.id, lotId);
+      }
+      setHayLots(prev => prev.filter(l => l.id !== lotId));
+    } catch (err) {
+      console.error("[Hay] delete lot failed:", err);
+      window.alert("Could not delete this hay lot. Check your connection and try again.");
     }
-    setHayLots(prev => prev.filter(l => l.id !== lotId));
   }
 
   function startEdit(lot) {
@@ -819,7 +851,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                               {log.date || "—"}
                               {parentLot && ` · ${parentLot.type} ${parentLot.baleType}`}
                               {log.pastureId && ` · ${log.pastureId}`}
-                              {log.notes && ` · ${log.notes}`}
+                              {displayHayLogNotes(log.notes) && ` · ${displayHayLogNotes(log.notes)}`}
                             </div>
                             <div style={{ marginTop: 8 }}>
                               <Btn size="sm" variant="brass" onClick={() => startLogEdit(log)}>

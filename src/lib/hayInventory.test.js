@@ -2,9 +2,12 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   applyHayLogEdit,
+  applyPastureHayFeed,
+  displayHayLogNotes,
   inventoryTotals,
   lotFromEditForm,
   lotToEditForm,
+  syncPastureHayFeed,
 } from "./hayInventory.js";
 
 const sampleLot = {
@@ -169,5 +172,97 @@ describe("applyHayLogEdit", () => {
     assert.equal(result.lot, null);
     assert.equal(result.log.quantity, 8);
     assert.equal(result.log.pastureId, "West");
+  });
+
+  it("updates header totals after a delivery log edit", () => {
+    const lots = [
+      { ...sampleLot, quantity: 40 },
+      { id: "lot-2", type: "Hay", baleType: "round", quantity: 11, weightPerBale: 1200, costPerBale: 40 },
+    ];
+    const result = applyHayLogEdit({
+      lot: lots[0],
+      log: { id: "log-d", lotId: "lot-1", action: "delivery", quantity: 40, date: "2026-06-01", pastureId: "", notes: "" },
+      form: { quantity: "30", date: "2026-06-01", pastureId: "", notes: "" },
+      sanitizeDate: (v) => v,
+    });
+    const nextLots = lots.map(l => l.id === result.lot.id ? result.lot : l);
+    const totals = inventoryTotals(nextLots);
+    assert.equal(totals.squareBales, 30);
+    assert.equal(totals.roundBales, 11);
+    assert.equal(totals.totalBales, 41);
+  });
+});
+
+describe("pasture hay feeding", () => {
+  const roundLots = [
+    { id: "r1", type: "Hay", baleType: "round", quantity: 11, weightPerBale: 1200, costPerBale: 40, pastureId: "North", createdAt: "2026-01-01" },
+    { id: "r2", type: "Hay", baleType: "round", quantity: 33, weightPerBale: 1200, costPerBale: 40, pastureId: null, createdAt: "2026-01-02" },
+    { id: "r3", type: "Hay", baleType: "round", quantity: 33, weightPerBale: 1200, costPerBale: 40, pastureId: null, createdAt: "2026-01-03" },
+  ];
+
+  it("matches the reported 77 round-bale header when hidden lots are included", () => {
+    const totals = inventoryTotals(roundLots);
+    assert.equal(totals.roundBales, 77);
+    assert.equal(Math.round(totals.totalTons), 46);
+  });
+
+  it("deducts new pasture round-bale feeding from inventory totals", () => {
+    let n = 0;
+    const result = applyPastureHayFeed({
+      hayLots: roundLots,
+      hayLogs: [],
+      feedEntry: { id: "feed-1", feedType: "Round Bale", quantity: 5, date: "2026-12-31", notes: "fed" },
+      pastureName: "North",
+      createId: () => `usage-${++n}`,
+    });
+    const totals = inventoryTotals(result.hayLots);
+    assert.equal(totals.roundBales, 72);
+    assert.equal(result.newLogs.length, 1);
+    assert.equal(result.newLogs[0].lotId, "r1");
+    assert.equal(result.newLogs[0].quantity, 5);
+    assert.equal(displayHayLogNotes(result.newLogs[0].notes), "fed");
+  });
+
+  it("does not rewrite inventory for historical pasture logs that were never linked", () => {
+    const result = syncPastureHayFeed({
+      hayLots: roundLots,
+      hayLogs: [],
+      previousEntry: { id: "old-feed", feedType: "Round Bale", quantity: 8, date: "2026-11-01" },
+      nextEntry: { id: "old-feed", feedType: "Round Bale", quantity: 10, date: "2026-11-01" },
+      pastureName: "North",
+    });
+    assert.equal(inventoryTotals(result.hayLots).roundBales, 77);
+    assert.equal(result.newLogs.length, 0);
+  });
+
+  it("restores inventory when a linked pasture hay log is deleted", () => {
+    let n = 0;
+    const fed = applyPastureHayFeed({
+      hayLots: roundLots,
+      hayLogs: [],
+      feedEntry: { id: "feed-2", feedType: "Round Bale", quantity: 4, date: "2026-12-31" },
+      pastureName: "South",
+      createId: () => `usage-${++n}`,
+    });
+    const restored = syncPastureHayFeed({
+      hayLots: fed.hayLots,
+      hayLogs: fed.hayLogs,
+      previousEntry: { id: "feed-2", feedType: "Round Bale", quantity: 4 },
+      nextEntry: null,
+      pastureName: "South",
+    });
+    assert.equal(inventoryTotals(restored.hayLots).roundBales, 77);
+    assert.equal(restored.hayLogs.length, 0);
+  });
+
+  it("ignores grain feeding", () => {
+    const result = applyPastureHayFeed({
+      hayLots: roundLots,
+      hayLogs: [],
+      feedEntry: { id: "feed-3", feedType: "Grain", quantity: 5, date: "2026-12-31" },
+      pastureName: "North",
+    });
+    assert.equal(inventoryTotals(result.hayLots).roundBales, 77);
+    assert.equal(result.newLogs.length, 0);
   });
 });

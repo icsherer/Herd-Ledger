@@ -624,6 +624,14 @@ export async function logHayTransaction(userId, log) {
   if (error) console.error('[DB] logHayTransaction error:', error);
 }
 
+export async function updateHayTransaction(userId, log) {
+  const { error } = await supabase.from('hay_inventory_logs').update({
+    lot_id: log.lotId, action: log.action, quantity: log.quantity,
+    date: log.date || null, pasture_id: log.pastureId || null, notes: log.notes || null,
+  }).eq('id', log.id).eq('user_id', userId);
+  if (error) console.error('[DB] updateHayTransaction error:', error);
+}
+
 export async function deleteHayLot(userId, lotId) {
   const { error } = await supabase.from('hay_inventory_lots').delete()
     .eq('id', lotId).eq('user_id', userId);

@@ -353,6 +353,8 @@ export default function App() {
       setLoadSales([]);
       setTasks([]);
       setContacts([]);
+      setHayLots([]);
+      setHayLogs([]);
       initialLoadDone.current = false;
       setLoadDone(false);
       setLoadError(null);
@@ -385,6 +387,8 @@ export default function App() {
         setLoadSales(Array.isArray(data.loadSales) ? data.loadSales : []);
         setTasks(Array.isArray(data.tasks) ? data.tasks : []);
         setContacts(Array.isArray(data.contacts) ? data.contacts : []);
+        setHayLots(Array.isArray(data.hayLots) ? data.hayLots : []);
+        setHayLogs(Array.isArray(data.hayLogs) ? data.hayLogs : []);
       } catch {
         setAnimals([]);
         setGestations([]);
@@ -396,6 +400,8 @@ export default function App() {
         setPastureBaleCounts({});
         setPastureFeedLogs({});
         setContacts([]);
+        setHayLots([]);
+        setHayLogs([]);
       }
       setLoadDone(true);
       return;
@@ -474,6 +480,10 @@ export default function App() {
   tasksRef.current = tasks;
   const contactsRef = useRef(contacts);
   contactsRef.current = contacts;
+  const hayLotsRef = useRef(hayLots);
+  hayLotsRef.current = hayLots;
+  const hayLogsRef = useRef(hayLogs);
+  hayLogsRef.current = hayLogs;
   /* eslint-enable react-hooks/refs */
 
   const persistGuest = () => {
@@ -492,6 +502,8 @@ export default function App() {
         loadSales: loadSalesRef.current,
         tasks: tasksRef.current,
         contacts: contactsRef.current,
+        hayLots: hayLotsRef.current,
+        hayLogs: hayLogsRef.current,
       }));
     } catch {
       // Guest persistence is best-effort; quota errors should not crash the app.
@@ -641,6 +653,11 @@ export default function App() {
     }, PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [user, contacts]);
+
+  useEffect(() => {
+    if (!user || !initialLoadDone.current) return;
+    if (user.isGuest) { persistGuest(); completeSave(); }
+  }, [user, hayLots, hayLogs]);
 
   // Mirror loadDone into the ref AFTER all persist effects run (effects fire in source order).
   // This ensures persist effects see initialLoadDone.current === false on the first post-load

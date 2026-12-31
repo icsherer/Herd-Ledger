@@ -3,21 +3,17 @@ import { Card, Btn, Input, Select, Textarea } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
 import { formatCompactDollar } from "../lib/helpers.js";
-import { saveHayLot, logHayTransaction, deleteHayLot } from "../lib/db.js";
-
-const BALE_DEFAULTS = { square: 50, round: 1200 };
-
-function emptyDelivery() {
-  return {
-    type: "Hay", baleType: "square", quantity: "",
-    weightPerBale: "50", costPerBale: "", pastureId: "", date: todayLocalISODate(), notes: "",
-    homeGrown: false, cuttingNumber: "",
-  };
-}
-
-function emptyUsage() {
-  return { quantity: "", date: todayLocalISODate(), pastureId: "", notes: "" };
-}
+import { saveHayLot, logHayTransaction, updateHayTransaction, deleteHayLot } from "../lib/db.js";
+import {
+  BALE_DEFAULTS,
+  applyHayLogEdit,
+  emptyDelivery,
+  emptyUsage,
+  inventoryTotals,
+  logToEditForm,
+  lotFromEditForm,
+  lotToEditForm,
+} from "../lib/hayInventory.js";
 
 const STAT_STYLE = {
   flex: 1,
@@ -34,23 +30,39 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
   const [editForm, setEditForm] = useState(null);
   const [usageLotId, setUsageLotId] = useState(null);
   const [showDelivery, setShowDelivery] = useState(false);
-  const [deliveryForm, setDeliveryForm] = useState(emptyDelivery);
-  const [usageForm, setUsageForm] = useState(emptyUsage);
+  const [deliveryForm, setDeliveryForm] = useState(() => emptyDelivery(todayLocalISODate()));
+  const [usageForm, setUsageForm] = useState(() => emptyUsage(todayLocalISODate()));
   const [showHistory, setShowHistory] = useState(false);
+  const [editingLogId, setEditingLogId] = useState(null);
+  const [logEditForm, setLogEditForm] = useState(null);
   const [dailyRate, setDailyRate] = useState("5");
   const [saving, setSaving] = useState(false);
 
-  const squareBales = hayLots.reduce((s, l) => l.baleType === "square" ? s + (Number(l.quantity) || 0) : s, 0);
-  const roundBales = hayLots.reduce((s, l) => l.baleType === "round" ? s + (Number(l.quantity) || 0) : s, 0);
-  const totalBales = squareBales + roundBales;
-  const totalTons = hayLots.reduce((s, l) => s + ((Number(l.quantity) || 0) * (Number(l.weightPerBale) || 0) / 2000), 0);
-  const totalValue = hayLots.reduce((s, l) => s + ((Number(l.quantity) || 0) * (Number(l.costPerBale) || 0)), 0);
+  const { squareBales, roundBales, totalBales, totalTons, totalValue } = inventoryTotals(hayLots);
   const rate = Number(dailyRate) || 0;
   const daysRemaining = rate > 0 && totalBales > 0 ? Math.floor(totalBales / rate) : null;
   const lowStock = daysRemaining !== null && daysRemaining < 30;
 
   const pastureOptions = pastures || [];
   const sortedLogs = [...hayLogs].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+
+  function resetDeliveryForm() {
+    setDeliveryForm(emptyDelivery(todayLocalISODate()));
+  }
+
+  function resetUsageForm() {
+    setUsageForm(emptyUsage(todayLocalISODate()));
+  }
+
+  function cancelLotEdit() {
+    setEditingLotId(null);
+    setEditForm(null);
+  }
+
+  function cancelLogEdit() {
+    setEditingLogId(null);
+    setLogEditForm(null);
+  }
 
   async function handleSaveDelivery() {
     const qty = Number(deliveryForm.quantity);
@@ -83,36 +95,48 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
     }
     setHayLots(prev => [lot, ...prev]);
     setHayLogs(prev => [log, ...prev]);
-    setDeliveryForm(emptyDelivery());
+    resetDeliveryForm();
     setShowDelivery(false);
     setSaving(false);
   }
 
   async function handleSaveEdit() {
     if (!editForm || !editingLotId) return;
-    const qty = Number(editForm.quantity);
-    if (isNaN(qty) || qty < 0) return;
-    setSaving(true);
     const existingLot = hayLots.find(l => l.id === editingLotId);
-    const updatedLot = {
-      id: editingLotId,
-      type: editForm.type,
-      baleType: editForm.baleType,
-      quantity: qty,
-      weightPerBale: Number(editForm.weightPerBale) || BALE_DEFAULTS[editForm.baleType] || 50,
-      costPerBale: Number(editForm.costPerBale) || 0,
-      pastureId: editForm.pastureId || null,
-      notes: editForm.notes || null,
-      homeGrown: existingLot?.homeGrown || false,
-      cuttingNumber: existingLot?.cuttingNumber || null,
-    };
+    const updatedLot = lotFromEditForm(existingLot, editForm);
+    if (!updatedLot) return;
+    setSaving(true);
     if (user && !user.isGuest) {
       await saveHayLot(user.id, updatedLot);
     }
     setHayLots(prev => prev.map(l => l.id === editingLotId ? updatedLot : l));
-    setEditingLotId(null);
-    setEditForm(null);
+    cancelLotEdit();
     setExpandedLotId(null);
+    setSaving(false);
+  }
+
+  async function handleSaveLogEdit() {
+    if (!logEditForm || !editingLogId) return;
+    const existingLog = hayLogs.find(l => l.id === editingLogId);
+    if (!existingLog) return;
+    const existingLot = existingLog.lotId ? hayLots.find(l => l.id === existingLog.lotId) : null;
+    const result = applyHayLogEdit({
+      lot: existingLot || null,
+      log: existingLog,
+      form: logEditForm,
+      sanitizeDate,
+    });
+    if (!result) return;
+    setSaving(true);
+    if (user && !user.isGuest) {
+      await updateHayTransaction(user.id, result.log);
+      if (result.lot) await saveHayLot(user.id, result.lot);
+    }
+    setHayLogs(prev => prev.map(l => l.id === editingLogId ? result.log : l));
+    if (result.lot) {
+      setHayLots(prev => prev.map(l => l.id === result.lot.id ? result.lot : l));
+    }
+    cancelLogEdit();
     setSaving(false);
   }
 
@@ -139,7 +163,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
     }
     setHayLots(prev => prev.map(l => l.id === usageLotId ? updatedLot : l));
     setHayLogs(prev => [log, ...prev]);
-    setUsageForm(emptyUsage());
+    resetUsageForm();
     setUsageLotId(null);
     setExpandedLotId(null);
     setSaving(false);
@@ -155,40 +179,43 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
 
   function startEdit(lot) {
     setEditingLotId(lot.id);
-    setEditForm({
-      type: lot.type,
-      baleType: lot.baleType,
-      quantity: String(lot.quantity),
-      weightPerBale: String(lot.weightPerBale),
-      costPerBale: String(lot.costPerBale || ""),
-      pastureId: lot.pastureId || "",
-      notes: lot.notes || "",
-    });
+    setEditForm(lotToEditForm(lot));
     setUsageLotId(null);
     setExpandedLotId(lot.id);
+    cancelLogEdit();
   }
 
   function startUsage(lotId) {
     setUsageLotId(lotId);
-    setUsageForm(emptyUsage());
-    setEditingLotId(null);
-    setEditForm(null);
+    resetUsageForm();
+    cancelLotEdit();
     setExpandedLotId(lotId);
+  }
+
+  function startLogEdit(log) {
+    setEditingLogId(log.id);
+    setLogEditForm(logToEditForm(log));
+    setShowHistory(true);
+    cancelLotEdit();
+    setUsageLotId(null);
   }
 
   function toggleExpand(id) {
     if (expandedLotId === id) {
       setExpandedLotId(null);
-      setEditingLotId(null);
-      setEditForm(null);
+      cancelLotEdit();
       setUsageLotId(null);
     } else {
       setExpandedLotId(id);
-      setEditingLotId(null);
-      setEditForm(null);
+      cancelLotEdit();
       setUsageLotId(null);
     }
   }
+
+  const editQty = editForm ? Number(editForm.quantity) : NaN;
+  const canSaveLotEdit = !!editForm && !isNaN(editQty) && editQty >= 0;
+  const logEditQty = logEditForm ? Number(logEditForm.quantity) : NaN;
+  const canSaveLogEdit = !!logEditForm && logEditQty > 0;
 
   return (
     <div style={{ padding: "16px 16px 120px", maxWidth: 600, margin: "0 auto" }}>
@@ -250,7 +277,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
 
       {/* Log Delivery button */}
       <button
-        onClick={() => { setShowDelivery(s => !s); if (showDelivery) setDeliveryForm(emptyDelivery()); }}
+        onClick={() => { setShowDelivery(s => !s); if (showDelivery) resetDeliveryForm(); }}
         style={{
           width: "100%", padding: "14px", background: "var(--green)", color: "#fff",
           border: "none", borderRadius: "var(--radius)", fontSize: "1rem", fontWeight: 700,
@@ -388,7 +415,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
             </Btn>
             <Btn
               variant="secondary"
-              onClick={() => { setShowDelivery(false); setDeliveryForm(emptyDelivery()); }}
+              onClick={() => { setShowDelivery(false); resetDeliveryForm(); }}
               style={{ flex: 1 }}
             >
               Cancel
@@ -550,15 +577,46 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                           />
                         </div>
                       </div>
-                      <Input
-                        label="Cost per bale ($)"
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={editForm.costPerBale}
-                        onChange={e => setEditForm(f => ({ ...f, costPerBale: e.target.value }))}
-                        placeholder="0.00"
-                      />
+                      <label style={{
+                        display: "flex", alignItems: "center", gap: 10,
+                        padding: "10px 12px",
+                        background: editForm.homeGrown ? "#f0f7f1" : "var(--cream)",
+                        borderRadius: "var(--radius)",
+                        border: `1.5px solid ${editForm.homeGrown ? "var(--green3)" : "var(--cream3)"}`,
+                        cursor: "pointer", userSelect: "none",
+                      }}>
+                        <input
+                          type="checkbox"
+                          checked={!!editForm.homeGrown}
+                          onChange={e => setEditForm(f => ({
+                            ...f,
+                            homeGrown: e.target.checked,
+                            cuttingNumber: e.target.checked ? f.cuttingNumber : "",
+                            costPerBale: e.target.checked ? "" : f.costPerBale,
+                          }))}
+                          style={{ width: 18, height: 18, accentColor: "var(--green)", cursor: "pointer", flexShrink: 0 }}
+                        />
+                        <span style={{ fontSize: "14px", fontWeight: 600, color: "var(--ink)" }}>🌾 Home grown / own cut hay</span>
+                      </label>
+                      {editForm.homeGrown ? (
+                        <Input
+                          label="Cutting #"
+                          type="text"
+                          value={editForm.cuttingNumber}
+                          onChange={e => setEditForm(f => ({ ...f, cuttingNumber: e.target.value }))}
+                          placeholder="e.g. 1st cutting, 2nd cutting"
+                        />
+                      ) : (
+                        <Input
+                          label="Cost per bale ($)"
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={editForm.costPerBale}
+                          onChange={e => setEditForm(f => ({ ...f, costPerBale: e.target.value }))}
+                          placeholder="0.00"
+                        />
+                      )}
                       {pastureOptions.length > 0 && (
                         <Select
                           label="Assign to Pasture (optional)"
@@ -577,10 +635,10 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                       />
                     </div>
                     <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-                      <Btn onClick={handleSaveEdit} disabled={saving} style={{ flex: 1 }}>
+                      <Btn onClick={handleSaveEdit} disabled={saving || !canSaveLotEdit} style={{ flex: 1 }}>
                         {saving ? "Saving…" : "Save Changes"}
                       </Btn>
-                      <Btn variant="secondary" onClick={() => { setEditingLotId(null); setEditForm(null); }} style={{ flex: 1 }}>
+                      <Btn variant="secondary" onClick={cancelLotEdit} style={{ flex: 1 }}>
                         Cancel
                       </Btn>
                     </div>
@@ -693,6 +751,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                 {sortedLogs.map(log => {
                   const parentLot = hayLots.find(l => l.id === log.lotId);
                   const isDelivery = log.action === "delivery";
+                  const isEditingLog = editingLogId === log.id;
                   return (
                     <div
                       key={log.id}
@@ -707,15 +766,68 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                         {isDelivery ? "+" : "−"}
                       </span>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontWeight: 600, fontSize: "0.88rem", color: isDelivery ? "var(--green)" : "var(--brass2, #b8860b)" }}>
-                          {isDelivery ? "+" : "−"}{log.quantity} bales · {isDelivery ? "Delivery" : "Usage"}
-                        </div>
-                        <div style={{ fontSize: "0.75rem", color: "var(--muted)", marginTop: 2 }}>
-                          {log.date || "—"}
-                          {parentLot && ` · ${parentLot.type} ${parentLot.baleType}`}
-                          {log.pastureId && ` · ${log.pastureId}`}
-                          {log.notes && ` · ${log.notes}`}
-                        </div>
+                        {isEditingLog && logEditForm ? (
+                          <div>
+                            <div style={{ fontFamily: "'Playfair Display', serif", fontWeight: 700, fontSize: "0.9rem", color: "var(--brass2, #b8860b)", marginBottom: 10 }}>
+                              Edit {isDelivery ? "Delivery" : "Usage"}
+                            </div>
+                            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                              <Input
+                                label="Quantity (bales)"
+                                type="number"
+                                min="1"
+                                value={logEditForm.quantity}
+                                onChange={e => setLogEditForm(f => ({ ...f, quantity: e.target.value }))}
+                              />
+                              <DateInputWithValidation
+                                label={isDelivery ? "Delivery Date" : "Date Used"}
+                                value={logEditForm.date}
+                                onChange={val => setLogEditForm(f => ({ ...f, date: val }))}
+                              />
+                              {pastureOptions.length > 0 && (
+                                <Select
+                                  label="Pasture (optional)"
+                                  value={logEditForm.pastureId}
+                                  onChange={e => setLogEditForm(f => ({ ...f, pastureId: e.target.value }))}
+                                >
+                                  <option value="">— None —</option>
+                                  {pastureOptions.map(p => <option key={p} value={p}>{p}</option>)}
+                                </Select>
+                              )}
+                              <Textarea
+                                label="Notes (optional)"
+                                value={logEditForm.notes}
+                                onChange={e => setLogEditForm(f => ({ ...f, notes: e.target.value }))}
+                                rows={2}
+                              />
+                            </div>
+                            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                              <Btn onClick={handleSaveLogEdit} disabled={saving || !canSaveLogEdit} style={{ flex: 1 }}>
+                                {saving ? "Saving…" : "Save Changes"}
+                              </Btn>
+                              <Btn variant="secondary" onClick={cancelLogEdit} style={{ flex: 1 }}>
+                                Cancel
+                              </Btn>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div style={{ fontWeight: 600, fontSize: "0.88rem", color: isDelivery ? "var(--green)" : "var(--brass2, #b8860b)" }}>
+                              {isDelivery ? "+" : "−"}{log.quantity} bales · {isDelivery ? "Delivery" : "Usage"}
+                            </div>
+                            <div style={{ fontSize: "0.75rem", color: "var(--muted)", marginTop: 2 }}>
+                              {log.date || "—"}
+                              {parentLot && ` · ${parentLot.type} ${parentLot.baleType}`}
+                              {log.pastureId && ` · ${log.pastureId}`}
+                              {log.notes && ` · ${log.notes}`}
+                            </div>
+                            <div style={{ marginTop: 8 }}>
+                              <Btn size="sm" variant="brass" onClick={() => startLogEdit(log)}>
+                                Edit
+                              </Btn>
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
                   );

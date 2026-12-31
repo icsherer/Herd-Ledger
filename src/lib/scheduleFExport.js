@@ -1,6 +1,59 @@
 import { getAnimalName } from "./helpers.js";
 import { expenseVendorPayee } from "./expenseVendor.js";
 
+export const SCHEDULE_F_ALL_YEARS = "all";
+
+/**
+ * Default tax year for Schedule F export and the Annual Summary.
+ * Throughout January, ranchers are usually closing the prior year's books,
+ * so the default is last year; from February onward it is the current year.
+ */
+export function defaultScheduleFYear(now = new Date()) {
+  const year = now.getFullYear();
+  return now.getMonth() === 0 ? year - 1 : year;
+}
+
+export function isScheduleFAllYears(year) {
+  return year == null || year === "" || year === SCHEDULE_F_ALL_YEARS;
+}
+
+export function scheduleFCsvFilename(year) {
+  if (isScheduleFAllYears(year)) return "schedule-f-all-years.csv";
+  return `schedule-f-${year}.csv`;
+}
+
+export function matchesScheduleFYear(dateStr, year) {
+  if (isScheduleFAllYears(year)) return true;
+  if (!dateStr) return false;
+  return String(dateStr).startsWith(String(year));
+}
+
+/** Years offered in the Schedule F / Annual Summary selectors, newest first. */
+export function scheduleFYearOptions({ animals, loadSales, expenses, now = new Date() } = {}) {
+  const years = new Set();
+  const currentYear = now.getFullYear();
+  years.add(currentYear);
+  years.add(currentYear - 1);
+  years.add(currentYear - 2);
+  years.add(currentYear - 3);
+  years.add(defaultScheduleFYear(now));
+
+  const addYear = (dateStr) => {
+    if (!dateStr) return;
+    const y = Number(String(dateStr).slice(0, 4));
+    if (Number.isInteger(y) && y >= 1900 && y <= 2100) years.add(y);
+  };
+
+  (animals || []).forEach((a) => {
+    addYear(a.sale?.dateSold);
+    addYear(a.purchaseDate);
+  });
+  (loadSales || []).forEach((l) => addYear(l.date));
+  (expenses || []).forEach((e) => addYear(e.date));
+
+  return Array.from(years).sort((a, b) => b - a);
+}
+
 export const SCHEDULE_F_CSV_HEADERS = [
   "Date",
   "Description",
@@ -18,7 +71,7 @@ export function escapeCsvValue(value) {
   return s;
 }
 
-export function buildScheduleFRows({ animals, loadSales, expenses } = {}) {
+export function buildScheduleFRows({ animals, loadSales, expenses, year } = {}) {
   const rows = [];
   const soldAnimals = (animals || [])
     .filter((a) => a.sale)
@@ -87,7 +140,8 @@ export function buildScheduleFRows({ animals, loadSales, expenses } = {}) {
   });
 
   rows.sort((a, b) => (a.date || "").localeCompare(b.date || ""));
-  return rows;
+  if (isScheduleFAllYears(year)) return rows;
+  return rows.filter((r) => matchesScheduleFYear(r.date, year));
 }
 
 export function buildScheduleFCsv(data) {

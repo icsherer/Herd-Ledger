@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { fmt, getAnimalName, formatCompactDollar } from "../lib/helpers.js";
-import { buildScheduleFCsv } from "../lib/scheduleFExport.js";
+import {
+  SCHEDULE_F_ALL_YEARS,
+  buildScheduleFCsv,
+  defaultScheduleFYear,
+  scheduleFCsvFilename,
+  scheduleFYearOptions,
+} from "../lib/scheduleFExport.js";
 import { SPECIES } from "../lib/constants.js";
 import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
 import { Card, Btn, Input, Select, SectionTitle, Textarea } from "./ui.jsx";
@@ -20,7 +26,9 @@ const emptySaleEditForm = () => ({
 
 export default function Sales({ animals, setAnimals, loadSales, setLoadSales, expenses, settings, contacts, supabase, userId }) {
   const currentYear = new Date().getFullYear();
-  const [year, setYear] = useState(currentYear);
+  const defaultTaxYear = defaultScheduleFYear();
+  const [year, setYear] = useState(defaultTaxYear);
+  const [exportAllYears, setExportAllYears] = useState(false);
   const [plYear, setPlYear] = useState(currentYear);
   const [showLoadForm, setShowLoadForm] = useState(false);
   const [filterStartDate, setFilterStartDate] = useState("");
@@ -282,13 +290,25 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ex
     URL.revokeObjectURL(url);
   }
 
+  const taxYearOptions = scheduleFYearOptions({ animals, loadSales, expenses });
+  const exportYearValue = exportAllYears ? SCHEDULE_F_ALL_YEARS : year;
+
+  function handleTaxYearChange(value) {
+    if (value === SCHEDULE_F_ALL_YEARS) {
+      setExportAllYears(true);
+      return;
+    }
+    setExportAllYears(false);
+    setYear(Number(value));
+  }
+
   function exportScheduleF() {
-    const csv = buildScheduleFCsv({ animals, loadSales, expenses });
+    const csv = buildScheduleFCsv({ animals, loadSales, expenses, year: exportYearValue });
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `schedule-f-${year}.csv`;
+    a.download = scheduleFCsvFilename(exportYearValue);
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -548,7 +568,20 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ex
       <SectionTitle action={
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
           <Btn variant="secondary" onClick={() => setShowFlatSaleModal(true)}>+ Flat Sale</Btn>
-          <Btn onClick={exportScheduleF}>Export Schedule F CSV</Btn>
+          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+            <label htmlFor="hl-schedule-f-year" style={{ fontSize: "12px", fontWeight: 600, color: "var(--muted)", whiteSpace: "nowrap" }}>Tax year</label>
+            <select
+              id="hl-schedule-f-year"
+              value={exportYearValue}
+              onChange={e => handleTaxYearChange(e.target.value)}
+              style={{ padding: "8px 10px", borderRadius: "var(--radius)", border: "1.5px solid var(--cream3)", fontSize: "13px", background: "#fff", height: "36px" }}
+              aria-label="Schedule F tax year"
+            >
+              {taxYearOptions.map(y => <option key={y} value={y}>{y}</option>)}
+              <option value={SCHEDULE_F_ALL_YEARS}>All years</option>
+            </select>
+            <Btn onClick={exportScheduleF}>Export Schedule F CSV</Btn>
+          </div>
           <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
             <select
               value={plYear}
@@ -1105,8 +1138,8 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ex
         <div style={{ fontSize: "14px", fontWeight: 600, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.8px", marginBottom: "14px" }}>Annual Summary ({year})</div>
         <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "18px" }}>
           <label style={{ fontSize: "14px", color: "var(--ink2)" }}>Year</label>
-          <select value={year} onChange={e => setYear(Number(e.target.value))} style={{ padding: "8px 12px", borderRadius: "var(--radius)", border: "1px solid var(--cream2)", fontSize: "14px", background: "#fff" }}>
-            {[currentYear, currentYear - 1, currentYear - 2].map(y => <option key={y} value={y}>{y}</option>)}
+          <select value={year} onChange={e => handleTaxYearChange(e.target.value)} style={{ padding: "8px 12px", borderRadius: "var(--radius)", border: "1px solid var(--cream2)", fontSize: "14px", background: "#fff" }} aria-label="Annual summary year">
+            {taxYearOptions.map(y => <option key={y} value={y}>{y}</option>)}
           </select>
           <Btn size="sm" variant="secondary" onClick={exportAnnualSummaryCSV}>Export Summary</Btn>
         </div>

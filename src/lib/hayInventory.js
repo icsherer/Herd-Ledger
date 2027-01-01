@@ -66,6 +66,17 @@ export function resolveBaleTypeForFeed(feedType, hayLots) {
   return null;
 }
 
+export function pastureFeedAppliesToBaleType(feedType, baleType, hayLots) {
+  if (feedType === "Round Bale") return baleType === "round";
+  if (feedType === "Square Bale") return baleType === "square";
+  if (feedType !== "Hay Bale") return false;
+  const resolved = resolveBaleTypeForFeed("Hay Bale", hayLots);
+  if (resolved) return resolved === baleType;
+  // Both bale types are on hand, so Hay Bale can come from either. A count of
+  // either type treats those feedings as already reflected for that inventory.
+  return baleType === "round" || baleType === "square";
+}
+
 export function pastureFeedHayLogNote(feedEntryId, userNotes) {
   const token = `${PASTURE_FEED_NOTE_PREFIX}${feedEntryId}`;
   const extra = String(userNotes || "").trim();
@@ -296,7 +307,28 @@ function changedLotsFrom(previous, next) {
   });
 }
 
-export function applyBaleCountUpdate({ hayLots, baleType, targetCount, today, createId }) {
+export function baselinePastureFeedsForCount({ hayLots, hayLogs, pastureFeedLogs, baleType, countDate, createId }) {
+  const makeId = typeof createId === "function" ? createId : () => crypto.randomUUID();
+  const linked = new Set((hayLogs || []).map(log => hayLogPastureFeedId(log.notes)).filter(Boolean));
+  const markerLotId = (hayLots || []).find(lot => lot.baleType === baleType)?.id || (hayLots || [])[0]?.id || null;
+  const markers = flattenPastureFeedLogs(pastureFeedLogs)
+    .filter(entry => isHayFeedType(entry.feedType))
+    .filter(entry => pastureFeedAppliesToBaleType(entry.feedType, baleType, hayLots))
+    .filter(entry => !countDate || (entry.date && entry.date <= countDate))
+    .filter(entry => !linked.has(String(entry.id)))
+    .map(entry => ({
+      id: makeId(),
+      lotId: markerLotId,
+      action: "usage",
+      quantity: 0,
+      date: countDate || entry.date || null,
+      pastureId: entry.pastureName || null,
+      notes: pastureFeedHayLogNote(entry.id, "Count baseline"),
+    }));
+  return markers;
+}
+
+export function applyBaleCountUpdate({ hayLots, hayLogs = [], pastureFeedLogs = {}, baleType, targetCount, today, createId }) {
   const rawTarget = Number(targetCount);
   if (!Number.isFinite(rawTarget) || rawTarget < 0) return null;
   const target = Math.floor(rawTarget);
@@ -307,8 +339,16 @@ export function applyBaleCountUpdate({ hayLots, baleType, targetCount, today, cr
   const lots = previous.map(lot => ({ ...lot }));
   const typed = lots.filter(lot => lot.baleType === baleType && lot.type !== "Straw");
   const current = typed.reduce((sum, lot) => sum + (Number(lot.quantity) || 0), 0);
+  const baselineLogs = baselinePastureFeedsForCount({
+    hayLots: previous,
+    hayLogs,
+    pastureFeedLogs,
+    baleType,
+    countDate: today,
+    createId: makeId,
+  });
   if (current === target) {
-    return { hayLots: lots, newLots: [], changedLots: [], newLogs: [], delta: 0 };
+    return { hayLots: lots, newLots: [], changedLots: [], newLogs: baselineLogs, delta: 0 };
   }
 
   const newLogs = [];
@@ -382,7 +422,7 @@ export function applyBaleCountUpdate({ hayLots, baleType, targetCount, today, cr
     hayLots: lots,
     newLots,
     changedLots: changedLotsFrom(previous, lots),
-    newLogs,
+    newLogs: [...newLogs, ...baselineLogs],
     delta: target - current,
   };
 }

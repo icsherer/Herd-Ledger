@@ -263,6 +263,8 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
     if (!countEditType) return;
     const result = applyBaleCountUpdate({
       hayLots,
+      hayLogs,
+      pastureFeedLogs,
       baleType: countEditType,
       targetCount: Number(countEditValue),
       today: todayLocalISODate(),
@@ -387,7 +389,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
             Update {countEditType} bale count
           </div>
           <p style={{ fontSize: "0.82rem", color: "var(--muted)", margin: "0 0 10px" }}>
-            Enter the {countEditType} bales actually on hand. Reducing takes from the oldest lots first. Increasing adds to the newest {countEditType} lot.
+            Enter the {countEditType} bales actually on hand. Reducing takes from the oldest lots first. Increasing adds to the newest {countEditType} lot. Saving this count treats earlier pasture hay feedings as already reflected, so they will not be subtracted again.
           </p>
           <Input
             label={`${countEditType === "round" ? "Round" : "Square"} bales on hand`}
@@ -405,6 +407,14 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
               Cancel
             </Btn>
           </div>
+        </Card>
+      )}
+
+      {pastFeedPreview.eligible.length === 0 && hayLogs.some(log => String(log.notes || "").includes("Count baseline")) && (
+        <Card style={{ marginBottom: 12 }}>
+          <p style={{ fontSize: "0.82rem", color: "var(--muted)", margin: 0 }}>
+            Past pasture feedings are already reflected in the saved hay count, so they do not need to be applied again.
+          </p>
         </Card>
       )}
 

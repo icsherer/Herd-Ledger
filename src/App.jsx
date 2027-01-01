@@ -97,9 +97,9 @@ function Nav({ tab, setTab, hideGestationTab, settings }) {
     <>
       {/* ── Header (logo + desktop top nav) ── */}
       <header className="no-print" style={{ background: "var(--green)", borderBottom: "3px solid var(--brass)" }}>
-        <div className="hl-nav-inner" style={{ padding: "0 24px", display: "flex", alignItems: "center", gap: "0" }}>
+        <div className="hl-nav-inner">
           {/* Logo */}
-          <div style={{ padding: "14px 0", marginRight: "32px", flexShrink: 0 }}>
+          <div className="hl-nav-logo">
             <div className="hl-nav-logo-title" style={{ fontFamily: "'Playfair Display'", fontSize: "20px", fontWeight: 700, color: "#fff", letterSpacing: "0.5px", lineHeight: 1 }}>
               Herd Ledger
             </div>
@@ -109,26 +109,16 @@ function Nav({ tab, setTab, hideGestationTab, settings }) {
           </div>
 
           {/* Desktop tabs (hidden on mobile via CSS) */}
-          <nav className="hl-nav-tabs" style={{ display: "flex", gap: "2px" }}>
+          <nav className="hl-nav-tabs" aria-label="Main navigation">
             {allTabs.map(t => (
-              <button key={t.id} onClick={() => setTab(t.id)} style={{
-                display: "flex", alignItems: "center", gap: "6px",
-                padding: "16px 18px",
-                background: tab === t.id ? "rgba(255,255,255,0.12)" : "transparent",
-                color: tab === t.id ? "#fff" : "rgba(255,255,255,0.6)",
-                border: "none",
-                borderBottom: tab === t.id ? "3px solid var(--brass)" : "3px solid transparent",
-                fontSize: "14px", fontWeight: tab === t.id ? 600 : 400,
-                whiteSpace: "nowrap",
-                transition: "all 0.15s",
-                cursor: "pointer",
-                marginBottom: "-3px",
-              }}
-              onMouseEnter={e => { if (tab !== t.id) e.currentTarget.style.color = "#fff"; }}
-              onMouseLeave={e => { if (tab !== t.id) e.currentTarget.style.color = "rgba(255,255,255,0.6)"; }}
-              className="hl-nav-tab"
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`hl-nav-tab${tab === t.id ? " hl-nav-tab-active" : ""}`}
+                aria-current={tab === t.id ? "page" : undefined}
               >
-                <span className="hl-nav-tab-icon" style={{ fontSize: "16px" }}>{t.icon}</span>
+                <span className="hl-nav-tab-icon" aria-hidden="true">{t.icon}</span>
                 <span className="hl-nav-tab-label">{t.label}</span>
               </button>
             ))}

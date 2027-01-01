@@ -106,23 +106,65 @@
   }
 }
 
-/* Nav: stack logo + scrollable tabs on small screens */
+/* Nav: stack logo + tabs; desktop tabs wrap instead of scrolling off-screen */
 .hl-nav-inner {
-  flex-wrap: wrap;
+  display: flex;
+  align-items: center;
   gap: 0;
+  flex-wrap: wrap;
+  padding: 0 24px;
+}
+
+.hl-nav-logo {
+  padding: 14px 0;
+  margin-right: 32px;
+  flex-shrink: 0;
 }
 
 .hl-nav-tabs {
+  display: flex;
   flex: 1 1 100%;
+  gap: 2px;
   min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
 }
 
-.hl-nav-tabs::-webkit-scrollbar {
-  display: none;
+.hl-nav-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 16px 18px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  border: none;
+  border-bottom: 3px solid transparent;
+  font-size: 14px;
+  font-weight: 400;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  margin-bottom: -3px;
+  transition: color 0.15s, background 0.15s;
+}
+
+.hl-nav-tab:hover {
+  color: #fff;
+}
+
+.hl-nav-tab-active {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  border-bottom-color: var(--brass);
+  font-weight: 600;
+}
+
+.hl-nav-tab:focus-visible {
+  outline: 2px solid var(--brass3);
+  outline-offset: -4px;
+}
+
+.hl-nav-tab-icon {
+  font-size: 16px;
+  line-height: 1;
 }
 
 @media (min-width: 601px) {
@@ -132,6 +174,36 @@
 
   .hl-nav-tabs {
     flex: 1 1 auto;
+  }
+}
+
+/* Laptop widths: labels only, tighter spacing, wrap so every tab stays visible */
+@media (min-width: 768px) and (max-width: 1599px) {
+  .hl-nav-inner {
+    padding: 0 16px;
+    align-items: stretch;
+  }
+
+  .hl-nav-logo {
+    margin-right: 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .hl-nav-tabs {
+    flex-wrap: wrap;
+    align-items: stretch;
+  }
+
+  .hl-nav-tab {
+    padding: 12px 8px;
+    font-size: 13px;
+    gap: 0;
+  }
+
+  .hl-nav-tab-icon {
+    display: none;
   }
 }
 

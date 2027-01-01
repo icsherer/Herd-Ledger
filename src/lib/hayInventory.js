@@ -201,6 +201,14 @@ export function linkedHayLogsForPastureFeed(hayLogs, feedEntryId) {
   return (hayLogs || []).filter(log => hayLogPastureFeedId(log.notes) === id);
 }
 
+export function isCountBaselineLog(log) {
+  return Boolean(hayLogPastureFeedId(log?.notes)) && String(log?.notes || "").includes("Count baseline");
+}
+
+export function pastureFeedIsCountBaselined(hayLogs, feedEntryId) {
+  return linkedHayLogsForPastureFeed(hayLogs, feedEntryId).some(isCountBaselineLog);
+}
+
 export function reversePastureHayFeed({ hayLots, hayLogs, feedEntryId }) {
   const linked = linkedHayLogsForPastureFeed(hayLogs, feedEntryId);
   const nextLots = (hayLots || []).map(lot => ({ ...lot }));
@@ -251,6 +259,12 @@ export function applyPastureHayFeed({ hayLots, hayLogs, feedEntry, pastureName, 
 }
 
 export function syncPastureHayFeed({ hayLots, hayLogs, previousEntry, nextEntry, pastureName, createId }) {
+  // A saved barn count already includes these feedings. Keep the feed record
+  // editable, but do not change inventory or drop the baseline marker.
+  if (previousEntry && pastureFeedIsCountBaselined(hayLogs, previousEntry.id)) {
+    return { hayLots: hayLots || [], hayLogs: hayLogs || [], newLogs: [], removedLogs: [], changedLots: [] };
+  }
+
   const linked = previousEntry ? linkedHayLogsForPastureFeed(hayLogs, previousEntry.id) : [];
   let lots = hayLots || [];
   let logs = hayLogs || [];
@@ -309,13 +323,12 @@ function changedLotsFrom(previous, next) {
 
 export function baselinePastureFeedsForCount({ hayLots, hayLogs, pastureFeedLogs, baleType, countDate, createId }) {
   const makeId = typeof createId === "function" ? createId : () => crypto.randomUUID();
-  const linked = new Set((hayLogs || []).map(log => hayLogPastureFeedId(log.notes)).filter(Boolean));
   const markerLotId = (hayLots || []).find(lot => lot.baleType === baleType)?.id || (hayLots || [])[0]?.id || null;
   const markers = flattenPastureFeedLogs(pastureFeedLogs)
     .filter(entry => isHayFeedType(entry.feedType))
     .filter(entry => pastureFeedAppliesToBaleType(entry.feedType, baleType, hayLots))
     .filter(entry => !countDate || (entry.date && entry.date <= countDate))
-    .filter(entry => !linked.has(String(entry.id)))
+    .filter(entry => !pastureFeedIsCountBaselined(hayLogs, entry.id))
     .map(entry => ({
       id: makeId(),
       lotId: markerLotId,

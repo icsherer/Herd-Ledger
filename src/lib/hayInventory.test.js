@@ -506,4 +506,115 @@ describe("count baseline vs past pasture feedings", () => {
     });
     assert.equal(inventoryTotals(applied.hayLots).roundBales, 30);
   });
+
+  it("editing a baseline-marked historical feeding does not change inventory", () => {
+    let n = 0;
+    const historical = { id: "hist-2", feedType: "Round Bale", quantity: 2, date: "2026-12-20", notes: "old" };
+    const counted = applyBaleCountUpdate({
+      hayLots: lots,
+      hayLogs: logs,
+      pastureFeedLogs: { North: [historical] },
+      baleType: "round",
+      targetCount: 30,
+      today: "2027-01-01",
+      createId: () => `count-${++n}`,
+    });
+    const hayLogs = [...counted.newLogs, ...logs];
+    const edited = syncPastureHayFeed({
+      hayLots: counted.hayLots,
+      hayLogs,
+      previousEntry: historical,
+      nextEntry: { ...historical, notes: "note only" },
+      pastureName: "North",
+      createId: () => `edit-${++n}`,
+    });
+    assert.equal(inventoryTotals(edited.hayLots).roundBales, 30);
+    assert.equal(edited.changedLots.length, 0);
+    const preview = previewPastPastureFeedApply({
+      hayLots: edited.hayLots,
+      hayLogs: edited.hayLogs,
+      pastureFeedLogs: { North: [{ ...historical, notes: "note only" }] },
+    });
+    assert.equal(preview.eligible.length, 0);
+  });
+
+  it("deleting a feeding that deducted before the count does not restore inventory", () => {
+    let n = 0;
+    const feeding = { id: "fed-2", feedType: "Round Bale", quantity: 2, date: "2026-12-21" };
+    const deducted = applyPastureHayFeed({
+      hayLots: lots,
+      hayLogs: logs,
+      feedEntry: feeding,
+      pastureName: "North",
+      createId: () => `deduct-${++n}`,
+    });
+    assert.equal(inventoryTotals(deducted.hayLots).roundBales, 51);
+    const counted = applyBaleCountUpdate({
+      hayLots: deducted.hayLots,
+      hayLogs: deducted.hayLogs,
+      pastureFeedLogs: { North: [feeding] },
+      baleType: "round",
+      targetCount: 30,
+      today: "2027-01-01",
+      createId: () => `count-${++n}`,
+    });
+    assert.equal(inventoryTotals(counted.hayLots).roundBales, 30);
+    const hayLogs = [...counted.newLogs, ...deducted.hayLogs];
+    const deleted = syncPastureHayFeed({
+      hayLots: counted.hayLots,
+      hayLogs,
+      previousEntry: feeding,
+      nextEntry: null,
+      pastureName: "North",
+    });
+    assert.equal(inventoryTotals(deleted.hayLots).roundBales, 30);
+    assert.equal(deleted.changedLots.length, 0);
+    const reloaded = syncPastureHayFeed({
+      hayLots: JSON.parse(JSON.stringify(deleted.hayLots)),
+      hayLogs: JSON.parse(JSON.stringify(deleted.hayLogs)),
+      previousEntry: feeding,
+      nextEntry: null,
+      pastureName: "North",
+    });
+    assert.equal(inventoryTotals(reloaded.hayLots).roundBales, 30);
+  });
+
+  it("editing or deleting a later feeding still adjusts inventory", () => {
+    let n = 0;
+    const counted = applyBaleCountUpdate({
+      hayLots: lots,
+      hayLogs: logs,
+      pastureFeedLogs,
+      baleType: "round",
+      targetCount: 30,
+      today: "2027-01-01",
+      createId: () => `count-${++n}`,
+    });
+    const laterEntry = { id: "later-2", feedType: "Round Bale", quantity: 4, date: "2027-01-01" };
+    const later = applyPastureHayFeed({
+      hayLots: counted.hayLots,
+      hayLogs: [...counted.newLogs, ...logs],
+      feedEntry: laterEntry,
+      pastureName: "North",
+      createId: () => `later-${++n}`,
+    });
+    assert.equal(inventoryTotals(later.hayLots).roundBales, 26);
+    const edited = syncPastureHayFeed({
+      hayLots: later.hayLots,
+      hayLogs: later.hayLogs,
+      previousEntry: laterEntry,
+      nextEntry: { ...laterEntry, quantity: 6 },
+      pastureName: "North",
+      createId: () => `later-edit-${++n}`,
+    });
+    assert.equal(inventoryTotals(edited.hayLots).roundBales, 24);
+    const deleted = syncPastureHayFeed({
+      hayLots: edited.hayLots,
+      hayLogs: edited.hayLogs,
+      previousEntry: { ...laterEntry, quantity: 6 },
+      nextEntry: null,
+      pastureName: "North",
+    });
+    assert.equal(inventoryTotals(deleted.hayLots).roundBales, 30);
+  });
 });

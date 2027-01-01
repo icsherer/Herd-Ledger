@@ -385,3 +385,236 @@ describe("apply past pasture feedings", () => {
     assert.equal(second.newLogs.length, 0);
   });
 });
+
+describe("count baseline vs past pasture feedings", () => {
+  const lots = [
+    { id: "a", type: "Hay", baleType: "round", quantity: 22, weightPerBale: 1200, costPerBale: 40, createdAt: "2026-06-02T00:00:00Z" },
+    { id: "b", type: "Hay", baleType: "round", quantity: 31, weightPerBale: 1200, costPerBale: 40, createdAt: "2026-06-19T00:00:00Z" },
+  ];
+  const logs = [
+    { id: "d1", lotId: "a", action: "delivery", quantity: 22, date: "2026-06-02" },
+    { id: "d2", lotId: "b", action: "delivery", quantity: 31, date: "2026-06-19" },
+  ];
+  const pastureFeedLogs = {
+    North: [
+      { id: "hay-old", feedType: "Hay Bale", quantity: 30, date: "2026-07-01" },
+      { id: "rnd-old", feedType: "Round Bale", quantity: 23, date: "2026-12-01" },
+      { id: "sq-old", feedType: "Square Bale", quantity: 8, date: "2026-12-02" },
+    ],
+  };
+
+  it("count then apply does not subtract feedings already reflected in the count", () => {
+    let n = 0;
+    const counted = applyBaleCountUpdate({
+      hayLots: lots,
+      hayLogs: logs,
+      pastureFeedLogs,
+      baleType: "round",
+      targetCount: 30,
+      today: "2027-01-01",
+      createId: () => `count-${++n}`,
+    });
+    assert.equal(inventoryTotals(counted.hayLots).roundBales, 30);
+    const hayLogs = [...counted.newLogs, ...logs];
+    const preview = previewPastPastureFeedApply({ hayLots: counted.hayLots, hayLogs, pastureFeedLogs });
+    assert.equal(preview.eligible.some(e => e.id === "hay-old" || e.id === "rnd-old"), false);
+    assert.equal(preview.eligible.some(e => e.id === "sq-old"), true);
+    const applied = applyPastPastureFeedings({
+      hayLots: counted.hayLots,
+      hayLogs,
+      pastureFeedLogs,
+      createId: () => `apply-${++n}`,
+    });
+    assert.equal(inventoryTotals(applied.hayLots).roundBales, 30);
+  });
+
+  it("apply then count keeps the counted total and does not offer those feedings again", () => {
+    let n = 0;
+    const applied = applyPastPastureFeedings({
+      hayLots: lots,
+      hayLogs: logs,
+      pastureFeedLogs: { North: pastureFeedLogs.North.filter(e => e.feedType !== "Square Bale") },
+      createId: () => `apply-${++n}`,
+    });
+    assert.equal(inventoryTotals(applied.hayLots).roundBales, 0);
+    const counted = applyBaleCountUpdate({
+      hayLots: applied.hayLots,
+      hayLogs: applied.hayLogs,
+      pastureFeedLogs,
+      baleType: "round",
+      targetCount: 30,
+      today: "2027-01-01",
+      createId: () => `count-${++n}`,
+    });
+    assert.equal(inventoryTotals(counted.hayLots).roundBales, 30);
+    const hayLogs = [...counted.newLogs, ...applied.hayLogs];
+    const again = applyPastPastureFeedings({
+      hayLots: counted.hayLots,
+      hayLogs,
+      pastureFeedLogs,
+      createId: () => `again-${++n}`,
+    });
+    assert.equal(inventoryTotals(again.hayLots).roundBales, 30);
+    assert.equal(again.preview.eligible.some(e => e.id === "hay-old" || e.id === "rnd-old"), false);
+  });
+
+  it("still deducts a feeding logged after the count through the going-forward flow", () => {
+    let n = 0;
+    const counted = applyBaleCountUpdate({
+      hayLots: lots,
+      hayLogs: logs,
+      pastureFeedLogs,
+      baleType: "round",
+      targetCount: 30,
+      today: "2027-01-01",
+      createId: () => `count-${++n}`,
+    });
+    const later = applyPastureHayFeed({
+      hayLots: counted.hayLots,
+      hayLogs: [...counted.newLogs, ...logs],
+      feedEntry: { id: "later-1", feedType: "Hay Bale", quantity: 4, date: "2027-01-01" },
+      pastureName: "North",
+      createId: () => `later-${++n}`,
+    });
+    assert.equal(inventoryTotals(later.hayLots).roundBales, 26);
+  });
+
+  it("keeps the count baseline after reload and stays idempotent", () => {
+    let n = 0;
+    const counted = applyBaleCountUpdate({
+      hayLots: lots,
+      hayLogs: logs,
+      pastureFeedLogs,
+      baleType: "round",
+      targetCount: 30,
+      today: "2027-01-01",
+      createId: () => `count-${++n}`,
+    });
+    const reloadedLogs = JSON.parse(JSON.stringify([...counted.newLogs, ...logs]));
+    const reloadedLots = JSON.parse(JSON.stringify(counted.hayLots));
+    const preview = previewPastPastureFeedApply({
+      hayLots: reloadedLots,
+      hayLogs: reloadedLogs,
+      pastureFeedLogs,
+    });
+    assert.equal(preview.eligible.some(e => e.id === "hay-old" || e.id === "rnd-old"), false);
+    const applied = applyPastPastureFeedings({
+      hayLots: reloadedLots,
+      hayLogs: reloadedLogs,
+      pastureFeedLogs,
+      createId: () => `reload-${++n}`,
+    });
+    assert.equal(inventoryTotals(applied.hayLots).roundBales, 30);
+  });
+
+  it("editing a baseline-marked historical feeding does not change inventory", () => {
+    let n = 0;
+    const historical = { id: "hist-2", feedType: "Round Bale", quantity: 2, date: "2026-12-20", notes: "old" };
+    const counted = applyBaleCountUpdate({
+      hayLots: lots,
+      hayLogs: logs,
+      pastureFeedLogs: { North: [historical] },
+      baleType: "round",
+      targetCount: 30,
+      today: "2027-01-01",
+      createId: () => `count-${++n}`,
+    });
+    const hayLogs = [...counted.newLogs, ...logs];
+    const edited = syncPastureHayFeed({
+      hayLots: counted.hayLots,
+      hayLogs,
+      previousEntry: historical,
+      nextEntry: { ...historical, notes: "note only" },
+      pastureName: "North",
+      createId: () => `edit-${++n}`,
+    });
+    assert.equal(inventoryTotals(edited.hayLots).roundBales, 30);
+    assert.equal(edited.changedLots.length, 0);
+    const preview = previewPastPastureFeedApply({
+      hayLots: edited.hayLots,
+      hayLogs: edited.hayLogs,
+      pastureFeedLogs: { North: [{ ...historical, notes: "note only" }] },
+    });
+    assert.equal(preview.eligible.length, 0);
+  });
+
+  it("deleting a feeding that deducted before the count does not restore inventory", () => {
+    let n = 0;
+    const feeding = { id: "fed-2", feedType: "Round Bale", quantity: 2, date: "2026-12-21" };
+    const deducted = applyPastureHayFeed({
+      hayLots: lots,
+      hayLogs: logs,
+      feedEntry: feeding,
+      pastureName: "North",
+      createId: () => `deduct-${++n}`,
+    });
+    assert.equal(inventoryTotals(deducted.hayLots).roundBales, 51);
+    const counted = applyBaleCountUpdate({
+      hayLots: deducted.hayLots,
+      hayLogs: deducted.hayLogs,
+      pastureFeedLogs: { North: [feeding] },
+      baleType: "round",
+      targetCount: 30,
+      today: "2027-01-01",
+      createId: () => `count-${++n}`,
+    });
+    assert.equal(inventoryTotals(counted.hayLots).roundBales, 30);
+    const hayLogs = [...counted.newLogs, ...deducted.hayLogs];
+    const deleted = syncPastureHayFeed({
+      hayLots: counted.hayLots,
+      hayLogs,
+      previousEntry: feeding,
+      nextEntry: null,
+      pastureName: "North",
+    });
+    assert.equal(inventoryTotals(deleted.hayLots).roundBales, 30);
+    assert.equal(deleted.changedLots.length, 0);
+    const reloaded = syncPastureHayFeed({
+      hayLots: JSON.parse(JSON.stringify(deleted.hayLots)),
+      hayLogs: JSON.parse(JSON.stringify(deleted.hayLogs)),
+      previousEntry: feeding,
+      nextEntry: null,
+      pastureName: "North",
+    });
+    assert.equal(inventoryTotals(reloaded.hayLots).roundBales, 30);
+  });
+
+  it("editing or deleting a later feeding still adjusts inventory", () => {
+    let n = 0;
+    const counted = applyBaleCountUpdate({
+      hayLots: lots,
+      hayLogs: logs,
+      pastureFeedLogs,
+      baleType: "round",
+      targetCount: 30,
+      today: "2027-01-01",
+      createId: () => `count-${++n}`,
+    });
+    const laterEntry = { id: "later-2", feedType: "Round Bale", quantity: 4, date: "2027-01-01" };
+    const later = applyPastureHayFeed({
+      hayLots: counted.hayLots,
+      hayLogs: [...counted.newLogs, ...logs],
+      feedEntry: laterEntry,
+      pastureName: "North",
+      createId: () => `later-${++n}`,
+    });
+    assert.equal(inventoryTotals(later.hayLots).roundBales, 26);
+    const edited = syncPastureHayFeed({
+      hayLots: later.hayLots,
+      hayLogs: later.hayLogs,
+      previousEntry: laterEntry,
+      nextEntry: { ...laterEntry, quantity: 6 },
+      pastureName: "North",
+      createId: () => `later-edit-${++n}`,
+    });
+    assert.equal(inventoryTotals(edited.hayLots).roundBales, 24);
+    const deleted = syncPastureHayFeed({
+      hayLots: edited.hayLots,
+      hayLogs: edited.hayLogs,
+      previousEntry: { ...laterEntry, quantity: 6 },
+      nextEntry: null,
+      pastureName: "North",
+    });
+    assert.equal(inventoryTotals(deleted.hayLots).roundBales, 30);
+  });
+});

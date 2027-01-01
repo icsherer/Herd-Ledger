@@ -54,6 +54,18 @@ export function baleTypeForFeedType(feedType) {
   return null;
 }
 
+export function resolveBaleTypeForFeed(feedType, hayLots) {
+  const explicit = baleTypeForFeedType(feedType);
+  if (explicit) return explicit;
+  if (feedType !== "Hay Bale") return null;
+  const hayOnly = (hayLots || []).filter(lot => lot.type !== "Straw" && (Number(lot.quantity) || 0) > 0);
+  const hasRound = hayOnly.some(lot => lot.baleType === "round");
+  const hasSquare = hayOnly.some(lot => lot.baleType === "square");
+  if (hasRound && !hasSquare) return "round";
+  if (hasSquare && !hasRound) return "square";
+  return null;
+}
+
 export function pastureFeedHayLogNote(feedEntryId, userNotes) {
   const token = `${PASTURE_FEED_NOTE_PREFIX}${feedEntryId}`;
   const extra = String(userNotes || "").trim();
@@ -202,7 +214,7 @@ export function applyPastureHayFeed({ hayLots, hayLogs, feedEntry, pastureName, 
   }
   const { lots, deductions } = deductHayFromLots(hayLots, {
     quantity: feedEntry.quantity,
-    baleType: baleTypeForFeedType(feedEntry.feedType),
+    baleType: resolveBaleTypeForFeed(feedEntry.feedType, hayLots),
     pastureName,
   });
   const makeId = typeof createId === "function" ? createId : () => crypto.randomUUID();
@@ -274,5 +286,190 @@ export function syncPastureHayFeed({ hayLots, hayLogs, previousEntry, nextEntry,
       const prev = previous.find(p => p.id === lot.id);
       return !prev || Number(prev.quantity) !== Number(lot.quantity);
     }),
+  };
+}
+
+function changedLotsFrom(previous, next) {
+  return (next || []).filter(lot => {
+    const prev = (previous || []).find(p => p.id === lot.id);
+    return !prev || Number(prev.quantity) !== Number(lot.quantity);
+  });
+}
+
+export function applyBaleCountUpdate({ hayLots, baleType, targetCount, today, createId }) {
+  const rawTarget = Number(targetCount);
+  if (!Number.isFinite(rawTarget) || rawTarget < 0) return null;
+  const target = Math.floor(rawTarget);
+  if (baleType !== "round" && baleType !== "square") return null;
+
+  const makeId = typeof createId === "function" ? createId : () => crypto.randomUUID();
+  const previous = hayLots || [];
+  const lots = previous.map(lot => ({ ...lot }));
+  const typed = lots.filter(lot => lot.baleType === baleType && lot.type !== "Straw");
+  const current = typed.reduce((sum, lot) => sum + (Number(lot.quantity) || 0), 0);
+  if (current === target) {
+    return { hayLots: lots, newLots: [], changedLots: [], newLogs: [], delta: 0 };
+  }
+
+  const newLogs = [];
+  const newLots = [];
+
+  if (target < current) {
+    let remaining = current - target;
+    const oldestFirst = [...typed].sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
+    for (const lot of oldestFirst) {
+      if (remaining <= 0) break;
+      const available = Number(lot.quantity) || 0;
+      if (available <= 0) continue;
+      const take = Math.min(available, remaining);
+      const idx = lots.findIndex(l => l.id === lot.id);
+      lots[idx] = { ...lots[idx], quantity: available - take };
+      newLogs.push({
+        id: makeId(),
+        lotId: lot.id,
+        action: "adjustment",
+        quantity: take,
+        date: today || null,
+        pastureId: null,
+        notes: `Count adjustment (−${take})`,
+      });
+      remaining -= take;
+    }
+  } else {
+    const add = target - current;
+    const newest = [...typed].sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))[0];
+    if (newest) {
+      const idx = lots.findIndex(l => l.id === newest.id);
+      lots[idx] = { ...lots[idx], quantity: (Number(newest.quantity) || 0) + add };
+      newLogs.push({
+        id: makeId(),
+        lotId: newest.id,
+        action: "adjustment",
+        quantity: add,
+        date: today || null,
+        pastureId: null,
+        notes: `Count adjustment (+${add})`,
+      });
+    } else {
+      const lot = {
+        id: makeId(),
+        type: "Hay",
+        baleType,
+        quantity: add,
+        weightPerBale: BALE_DEFAULTS[baleType] || 50,
+        costPerBale: 0,
+        pastureId: null,
+        notes: "Count adjustment",
+        homeGrown: false,
+        cuttingNumber: null,
+        createdAt: new Date().toISOString(),
+      };
+      lots.unshift(lot);
+      newLots.push(lot);
+      newLogs.push({
+        id: makeId(),
+        lotId: lot.id,
+        action: "adjustment",
+        quantity: add,
+        date: today || null,
+        pastureId: null,
+        notes: `Count adjustment (+${add})`,
+      });
+    }
+  }
+
+  return {
+    hayLots: lots,
+    newLots,
+    changedLots: changedLotsFrom(previous, lots),
+    newLogs,
+    delta: target - current,
+  };
+}
+
+export function flattenPastureFeedLogs(pastureFeedLogs) {
+  const rows = [];
+  for (const [pastureName, logs] of Object.entries(pastureFeedLogs || {})) {
+    if (!Array.isArray(logs)) continue;
+    for (const entry of logs) rows.push({ ...entry, pastureName });
+  }
+  return rows;
+}
+
+export function earliestHayDeliveryDate(hayLots, hayLogs) {
+  const dates = [];
+  for (const log of hayLogs || []) {
+    if (log.action === "delivery" && log.date) dates.push(log.date);
+  }
+  if (dates.length === 0) {
+    for (const lot of hayLots || []) {
+      const day = String(lot.createdAt || "").slice(0, 10);
+      if (day) dates.push(day);
+    }
+  }
+  return dates.sort()[0] || null;
+}
+
+export function previewPastPastureFeedApply({ hayLots, hayLogs, pastureFeedLogs }) {
+  const since = earliestHayDeliveryDate(hayLots, hayLogs);
+  const linked = new Set((hayLogs || []).map(log => hayLogPastureFeedId(log.notes)).filter(Boolean));
+  const eligible = flattenPastureFeedLogs(pastureFeedLogs)
+    .filter(entry => isHayFeedType(entry.feedType))
+    .filter(entry => !since || (entry.date && entry.date >= since))
+    .filter(entry => !linked.has(String(entry.id)))
+    .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || String(a.id).localeCompare(String(b.id)));
+  const requested = eligible.reduce((sum, entry) => sum + (Number(entry.quantity) || 0), 0);
+  const from = inventoryTotals(hayLots).totalBales;
+  const subtract = Math.min(requested, from);
+  return {
+    since,
+    eligible,
+    requested,
+    subtract,
+    from,
+    to: Math.max(0, from - subtract),
+  };
+}
+
+export function applyPastPastureFeedings({ hayLots, hayLogs, pastureFeedLogs, createId }) {
+  const preview = previewPastPastureFeedApply({ hayLots, hayLogs, pastureFeedLogs });
+  const makeId = typeof createId === "function" ? createId : () => crypto.randomUUID();
+  let lots = (hayLots || []).map(lot => ({ ...lot }));
+  let logs = [...(hayLogs || [])];
+  const newLogs = [];
+
+  for (const entry of preview.eligible) {
+    const applied = applyPastureHayFeed({
+      hayLots: lots,
+      hayLogs: logs,
+      feedEntry: entry,
+      pastureName: entry.pastureName,
+      createId: makeId,
+    });
+    if (applied.newLogs.length > 0) {
+      lots = applied.hayLots;
+      logs = applied.hayLogs;
+      newLogs.push(...applied.newLogs);
+    } else {
+      const marker = {
+        id: makeId(),
+        lotId: lots[0]?.id || null,
+        action: "usage",
+        quantity: 0,
+        date: entry.date || null,
+        pastureId: entry.pastureName || null,
+        notes: pastureFeedHayLogNote(entry.id, "Past pasture feeding"),
+      };
+      logs = [marker, ...logs];
+      newLogs.push(marker);
+    }
+  }
+
+  return {
+    preview,
+    hayLots: lots,
+    hayLogs: logs,
+    newLogs,
+    changedLots: changedLotsFrom(hayLots, lots),
   };
 }

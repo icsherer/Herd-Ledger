@@ -310,6 +310,117 @@
   max-width: 900px;
 }
 
+.hl-hay-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.hl-hay-stat {
+  background: #fff;
+  border: 1px solid var(--cream3);
+  border-left: 4px solid var(--brass);
+  border-radius: var(--radius2);
+  box-shadow: var(--shadow);
+  padding: 16px 16px 14px;
+  text-align: left;
+  min-width: 0;
+}
+
+.hl-hay-stat-value {
+  font-family: "Playfair Display", serif;
+  font-size: 1.7rem;
+  font-weight: 700;
+  color: var(--green);
+  line-height: 1.1;
+}
+
+.hl-hay-stat-label {
+  margin-top: 6px;
+  font-size: 0.7rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.hl-hay-update {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 10px;
+  padding: 5px 10px;
+  border: 1.5px solid var(--green);
+  border-radius: 99px;
+  background: #fff;
+  color: var(--green);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.hl-hay-alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  background: #fdecea;
+  border: 1px solid #f5c6cb;
+  border-left: 4px solid #c0392b;
+  border-radius: var(--radius);
+  color: #c0392b;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.hl-hay-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.hl-hay-lots {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.hl-hay-lot-meta {
+  display: none;
+}
+
+.hl-hay-lot-sub {
+  display: block;
+}
+
+@media (min-width: 768px) {
+  .hl-hay-lot-meta {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    flex-shrink: 0;
+    color: var(--muted);
+    font-size: 0.82rem;
+  }
+
+  .hl-hay-lot-sub {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .hl-hay-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .hl-hay-stat-tons {
+    grid-column: 1 / -1;
+  }
+}
+
 /* Animal detail header: stack on mobile */
 .hl-detail-header {
   display: flex;

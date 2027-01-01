@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Card, Btn, Input, Select, Textarea } from "./ui.jsx";
+import { Card, Btn, Input, Select, Textarea, SectionTitle } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
 import { formatCompactDollar } from "../lib/helpers.js";
@@ -20,15 +20,6 @@ import {
   lotToEditForm,
   previewPastPastureFeedApply,
 } from "../lib/hayInventory.js";
-
-const STAT_STYLE = {
-  flex: 1,
-  background: "var(--cream)",
-  border: "1px solid var(--border)",
-  borderRadius: "var(--radius)",
-  padding: "12px 8px",
-  textAlign: "center",
-};
 
 export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs, user, pastures, pastureFeedLogs = {} }) {
   const [expandedLotId, setExpandedLotId] = useState(null);
@@ -316,75 +307,58 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
   const canSaveLogEdit = !!logEditForm && logEditQty > 0;
 
   return (
-    <div style={{ padding: "16px 16px 120px", maxWidth: 600, margin: "0 auto" }}>
-      <h2 style={{ fontFamily: "'Playfair Display', serif", color: "var(--green)", fontSize: "1.5rem", margin: "0 0 16px", fontWeight: 700 }}>
+    <div className="hl-page hl-fade-in">
+      <SectionTitle action={<Btn onClick={() => { setShowDelivery(s => !s); if (showDelivery) resetDeliveryForm(); }}>{showDelivery ? "✕ Cancel" : "+ Log Delivery"}</Btn>}>
         Hay &amp; Forage
-      </h2>
+      </SectionTitle>
 
-      {/* Stats row 1 */}
-      <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+      <div className="hl-hay-stats">
         <button
           type="button"
+          className="hl-hay-stat"
           onClick={() => { setCountEditType("square"); setCountEditValue(String(squareBales)); }}
-          style={{ ...STAT_STYLE, cursor: "pointer", fontFamily: "inherit" }}
+          style={{ cursor: "pointer", fontFamily: "inherit" }}
         >
-          <div style={{ fontSize: "1.4rem", fontWeight: 700, color: "var(--ink)" }}>{squareBales.toLocaleString()}</div>
-          <div style={{ fontSize: "0.7rem", color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginTop: 2 }}>Square Bales</div>
-          <div style={{ fontSize: "0.68rem", color: "var(--green)", fontWeight: 700, marginTop: 4 }}>Update count</div>
+          <div className="hl-hay-stat-value">{squareBales.toLocaleString()}</div>
+          <div className="hl-hay-stat-label">Square Bales</div>
+          <span className="hl-hay-update">Update count</span>
         </button>
         <button
           type="button"
+          className="hl-hay-stat"
           onClick={() => { setCountEditType("round"); setCountEditValue(String(roundBales)); }}
-          style={{ ...STAT_STYLE, cursor: "pointer", fontFamily: "inherit" }}
+          style={{ cursor: "pointer", fontFamily: "inherit" }}
         >
-          <div style={{ fontSize: "1.4rem", fontWeight: 700, color: "var(--ink)" }}>{roundBales.toLocaleString()}</div>
-          <div style={{ fontSize: "0.7rem", color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginTop: 2 }}>Round Bales</div>
-          <div style={{ fontSize: "0.68rem", color: "var(--green)", fontWeight: 700, marginTop: 4 }}>Update count</div>
+          <div className="hl-hay-stat-value">{roundBales.toLocaleString()}</div>
+          <div className="hl-hay-stat-label">Round Bales</div>
+          <span className="hl-hay-update">Update count</span>
         </button>
-        <div style={STAT_STYLE}>
-          <div style={{ fontSize: "1.4rem", fontWeight: 700, color: "var(--ink)" }}>
+        <div className="hl-hay-stat hl-hay-stat-tons">
+          <div className="hl-hay-stat-value">
             {totalTons < 10 ? totalTons.toFixed(1) : Math.round(totalTons)}
           </div>
-          <div style={{ fontSize: "0.7rem", color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginTop: 2 }}>Tons on Hand</div>
+          <div className="hl-hay-stat-label">Tons on Hand</div>
+        </div>
+        <div className="hl-hay-stat">
+          <div className="hl-hay-stat-value" style={{ color: lowStock ? "var(--danger2, #c0392b)" : "var(--green)" }}>
+            {daysRemaining !== null ? daysRemaining : "—"}
+          </div>
+          <div className="hl-hay-stat-label">Days Remaining</div>
+        </div>
+        <div className="hl-hay-stat">
+          <div className="hl-hay-stat-value">{formatCompactDollar(totalValue)}</div>
+          <div className="hl-hay-stat-label">Inventory Value</div>
         </div>
       </div>
 
-      {/* Stats row 2 */}
-      <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-        <div style={STAT_STYLE}>
-          {daysRemaining !== null ? (
-            <>
-              <div style={{ fontSize: "1.4rem", fontWeight: 700, color: lowStock ? "var(--danger2, #c0392b)" : "var(--ink)" }}>
-                {daysRemaining}
-              </div>
-              <div style={{ fontSize: "0.7rem", color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginTop: 2 }}>Days Remaining</div>
-            </>
-          ) : (
-            <>
-              <div style={{ fontSize: "1rem", color: "var(--muted)", paddingTop: 4 }}>—</div>
-              <div style={{ fontSize: "0.7rem", color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginTop: 2 }}>Days Remaining</div>
-            </>
-          )}
+      {lowStock && (
+        <div className="hl-hay-alert" role="status">
+          Low stock — about {daysRemaining} day{daysRemaining === 1 ? "" : "s"} of hay remaining at the current feeding rate.
         </div>
-        <div style={STAT_STYLE}>
-          <div style={{ fontSize: "1.4rem", fontWeight: 700, color: "var(--ink)" }}>{formatCompactDollar(totalValue)}</div>
-          <div style={{ fontSize: "0.7rem", color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginTop: 2 }}>Inventory Value</div>
-        </div>
-        {lowStock && (
-          <div style={{
-            display: "flex", alignItems: "center", justifyContent: "center",
-            padding: "8px 12px", background: "#fdecea",
-            border: "1px solid #f5c6cb", borderRadius: "var(--radius)",
-          }}>
-            <span style={{ fontSize: "0.75rem", color: "#c0392b", fontWeight: 700, textAlign: "center", lineHeight: 1.4 }}>
-              ⚠️ Low<br />Stock
-            </span>
-          </div>
-        )}
-      </div>
+      )}
 
       {countEditType && (
-        <Card style={{ marginBottom: 12, background: "#f0f7f1" }}>
+        <Card style={{ marginBottom: 16, padding: "20px 22px", background: "#f0f7f1", borderLeft: "4px solid var(--green3)" }}>
           <div style={{ fontFamily: "'Playfair Display', serif", fontWeight: 700, fontSize: "1rem", color: "var(--green)", marginBottom: 10 }}>
             Update {countEditType} bale count
           </div>
@@ -411,17 +385,23 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
       )}
 
       {pastFeedPreview.eligible.length === 0 && hayLogs.some(log => String(log.notes || "").includes("Count baseline")) && (
-        <Card style={{ marginBottom: 12 }}>
-          <p style={{ fontSize: "0.82rem", color: "var(--muted)", margin: 0 }}>
+        <Card style={{ marginBottom: 16, padding: "14px 18px" }}>
+          <p style={{ fontSize: "0.88rem", color: "var(--muted)", margin: 0 }}>
             Past pasture feedings are already reflected in the saved hay count, so they do not need to be applied again.
           </p>
         </Card>
       )}
 
       {pastFeedPreview.eligible.length > 0 && (
-        <Card style={{ marginBottom: 12 }}>
+        <Card style={{ marginBottom: 16, padding: "14px 18px", borderLeft: "4px solid var(--brass)" }}>
           {!showPastFeedPreview ? (
-            <div style={{ width: "100%" }}>
+            <div className="hl-hay-notice">
+              <div>
+                <div style={{ fontWeight: 700, color: "var(--ink)", fontSize: "0.95rem" }}>Pasture feedings not yet applied</div>
+                <div style={{ fontSize: "0.82rem", color: "var(--muted)", marginTop: 2 }}>
+                  Review hay logged on Pastures and subtract it from inventory.
+                </div>
+              </div>
               <Btn variant="secondary" onClick={() => setShowPastFeedPreview(true)}>
                 Apply past pasture feedings
               </Btn>
@@ -436,11 +416,11 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                 {pastFeedPreview.since ? ` (${pastFeedPreview.since})` : ""}? {pastFeedPreview.from} → {pastFeedPreview.to}
                 {pastFeedPreview.requested > pastFeedPreview.subtract ? ` Inventory stops at 0, so ${pastFeedPreview.subtract} of ${pastFeedPreview.requested} bales will be subtracted.` : ""}
               </p>
-              <div style={{ display: "flex", gap: 8 }}>
-                <Btn onClick={handleApplyPastFeedings} disabled={saving} style={{ flex: 1 }}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <Btn onClick={handleApplyPastFeedings} disabled={saving}>
                   {saving ? "Saving…" : "Confirm"}
                 </Btn>
-                <Btn variant="secondary" onClick={() => setShowPastFeedPreview(false)} style={{ flex: 1 }}>
+                <Btn variant="secondary" onClick={() => setShowPastFeedPreview(false)}>
                   Cancel
                 </Btn>
               </div>
@@ -449,22 +429,9 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
         </Card>
       )}
 
-      {/* Log Delivery button */}
-      <button
-        onClick={() => { setShowDelivery(s => !s); if (showDelivery) resetDeliveryForm(); }}
-        style={{
-          width: "100%", padding: "14px", background: "var(--green)", color: "#fff",
-          border: "none", borderRadius: "var(--radius)", fontSize: "1rem", fontWeight: 700,
-          cursor: "pointer", marginBottom: 12, letterSpacing: "0.03em",
-          fontFamily: "inherit",
-        }}
-      >
-        {showDelivery ? "✕ Cancel" : "+ Log Delivery"}
-      </button>
-
       {/* Delivery form */}
       {showDelivery && (
-        <Card style={{ marginBottom: 16, background: "#f0f7f1" }}>
+        <Card style={{ marginBottom: 16, padding: "20px 22px", background: "#f0f7f1", borderLeft: "4px solid var(--green3)" }}>
           <div style={{ fontFamily: "'Playfair Display', serif", fontWeight: 700, fontSize: "1rem", color: "var(--green)", marginBottom: 14 }}>
             Log Delivery
           </div>
@@ -607,17 +574,18 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
           </div>
         </Card>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16 }}>
+        <div className="hl-hay-lots">
           {hayLots.map(lot => {
             const isExpanded = expandedLotId === lot.id;
             const isEditing = editingLotId === lot.id;
             const isUsage = usageLotId === lot.id;
+            const lotTons = ((Number(lot.quantity) || 0) * (Number(lot.weightPerBale) || 0)) / 2000;
             return (
-              <Card key={lot.id} style={{ cursor: "pointer" }}>
+              <Card key={lot.id} style={{ cursor: "pointer", padding: "14px 16px" }}>
                 {/* Card header */}
                 <div
                   onClick={() => toggleExpand(lot.id)}
-                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}
+                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}
                 >
                   <div style={{ display: "flex", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
                     <span style={{ fontSize: "1.3rem", flexShrink: 0 }}>{lot.type === "Straw" ? "🌾" : "🌿"}</span>
@@ -625,7 +593,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                       <div style={{ fontWeight: 700, color: "var(--ink)", fontSize: "0.95rem" }}>
                         {lot.type} · {lot.baleType.charAt(0).toUpperCase() + lot.baleType.slice(1)} Bales
                       </div>
-                      <div style={{ fontSize: "0.8rem", color: "var(--muted)", marginTop: 2 }}>
+                      <div className="hl-hay-lot-sub" style={{ fontSize: "0.8rem", color: "var(--muted)", marginTop: 2 }}>
                         <span style={{ fontWeight: 600, color: lot.quantity === 0 ? "var(--danger2, #c0392b)" : "var(--green)" }}>
                           {lot.quantity.toLocaleString()} bales
                         </span>
@@ -633,6 +601,12 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                         {lot.quantity === 0 && <span style={{ color: "var(--danger2, #c0392b)", marginLeft: 6 }}>Depleted</span>}
                       </div>
                     </div>
+                  </div>
+                  <div className="hl-hay-lot-meta">
+                    <span><strong style={{ color: lot.quantity === 0 ? "var(--danger2, #c0392b)" : "var(--ink)" }}>{lot.quantity.toLocaleString()}</strong> bales</span>
+                    <span><strong style={{ color: "var(--ink)" }}>{lotTons.toFixed(1)}</strong> T</span>
+                    <span>{lot.pastureId || "No pasture"}</span>
+                    {lot.quantity === 0 && <span style={{ color: "var(--danger2, #c0392b)", fontWeight: 700 }}>Depleted</span>}
                   </div>
                   <span style={{ color: "var(--muted)", fontSize: "0.9rem", flexShrink: 0 }}>{isExpanded ? "▲" : "▼"}</span>
                 </div>
@@ -878,7 +852,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
       )}
 
       {/* Settings */}
-      <Card style={{ marginBottom: 12 }}>
+      <Card style={{ marginBottom: 12, padding: "16px 18px" }}>
         <div style={{ fontFamily: "'Playfair Display', serif", fontWeight: 700, color: "var(--ink)", fontSize: "0.95rem", marginBottom: 10 }}>
           Daily Consumption Rate
         </div>
@@ -901,7 +875,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
       </Card>
 
       {/* History */}
-      <Card>
+      <Card style={{ padding: "16px 18px" }}>
         <button
           onClick={() => setShowHistory(s => !s)}
           style={{

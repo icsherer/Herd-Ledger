@@ -6,7 +6,9 @@ import { formatCompactDollar } from "../lib/helpers.js";
 import { saveHayLot, logHayTransaction, updateHayTransaction, deleteHayLot } from "../lib/db.js";
 import {
   BALE_DEFAULTS,
+  applyBaleCountUpdate,
   applyHayLogEdit,
+  applyPastPastureFeedings,
   displayHayLogNotes,
   hayLogPastureFeedId,
   pastureFeedHayLogNote,
@@ -16,6 +18,7 @@ import {
   logToEditForm,
   lotFromEditForm,
   lotToEditForm,
+  previewPastPastureFeedApply,
 } from "../lib/hayInventory.js";
 
 const STAT_STYLE = {
@@ -27,7 +30,7 @@ const STAT_STYLE = {
   textAlign: "center",
 };
 
-export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs, user, pastures }) {
+export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs, user, pastures, pastureFeedLogs = {} }) {
   const [expandedLotId, setExpandedLotId] = useState(null);
   const [editingLotId, setEditingLotId] = useState(null);
   const [editForm, setEditForm] = useState(null);
@@ -40,6 +43,9 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
   const [logEditForm, setLogEditForm] = useState(null);
   const [dailyRate, setDailyRate] = useState("5");
   const [saving, setSaving] = useState(false);
+  const [countEditType, setCountEditType] = useState(null);
+  const [countEditValue, setCountEditValue] = useState("");
+  const [showPastFeedPreview, setShowPastFeedPreview] = useState(false);
 
   const { squareBales, roundBales, totalBales, totalTons, totalValue } = inventoryTotals(hayLots);
   const rate = Number(dailyRate) || 0;
@@ -47,7 +53,10 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
   const lowStock = daysRemaining !== null && daysRemaining < 30;
 
   const pastureOptions = pastures || [];
-  const sortedLogs = [...hayLogs].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const sortedLogs = [...hayLogs]
+    .filter(log => !(Number(log.quantity) === 0 && hayLogPastureFeedId(log.notes)))
+    .sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const pastFeedPreview = previewPastPastureFeedApply({ hayLots, hayLogs, pastureFeedLogs });
 
   function resetDeliveryForm() {
     setDeliveryForm(emptyDelivery(todayLocalISODate()));
@@ -244,6 +253,61 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
     }
   }
 
+  async function persistHayWrites({ lotsToSave = [], logsToInsert = [] }) {
+    if (!user || user.isGuest) return;
+    for (const lot of lotsToSave) await saveHayLot(user.id, lot);
+    for (const log of logsToInsert) await logHayTransaction(user.id, log);
+  }
+
+  async function handleSaveCountUpdate() {
+    if (!countEditType) return;
+    const result = applyBaleCountUpdate({
+      hayLots,
+      baleType: countEditType,
+      targetCount: Number(countEditValue),
+      today: todayLocalISODate(),
+    });
+    if (!result) return;
+    setSaving(true);
+    try {
+      await persistHayWrites({
+        lotsToSave: [...result.newLots, ...result.changedLots],
+        logsToInsert: result.newLogs,
+      });
+      setHayLots(result.hayLots);
+      if (result.newLogs.length) setHayLogs(prev => [...result.newLogs, ...prev]);
+      setCountEditType(null);
+      setCountEditValue("");
+    } catch (err) {
+      console.error("[Hay] count update failed:", err);
+      window.alert("Could not update the hay count. Check your connection and try again.");
+    }
+    setSaving(false);
+  }
+
+  async function handleApplyPastFeedings() {
+    const result = applyPastPastureFeedings({ hayLots, hayLogs, pastureFeedLogs });
+    if (!result.preview.eligible.length) {
+      setShowPastFeedPreview(false);
+      return;
+    }
+    setSaving(true);
+    try {
+      await persistHayWrites({
+        lotsToSave: result.changedLots,
+        logsToInsert: result.newLogs,
+      });
+      setHayLots(result.hayLots);
+      setHayLogs(result.hayLogs);
+      setShowPastFeedPreview(false);
+      setShowHistory(true);
+    } catch (err) {
+      console.error("[Hay] apply past pasture feedings failed:", err);
+      window.alert("Could not apply past pasture feedings. Check your connection and try again.");
+    }
+    setSaving(false);
+  }
+
   const editQty = editForm ? Number(editForm.quantity) : NaN;
   const canSaveLotEdit = !!editForm && !isNaN(editQty) && editQty >= 0;
   const logEditQty = logEditForm ? Number(logEditForm.quantity) : NaN;
@@ -257,14 +321,24 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
 
       {/* Stats row 1 */}
       <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
-        <div style={STAT_STYLE}>
+        <button
+          type="button"
+          onClick={() => { setCountEditType("square"); setCountEditValue(String(squareBales)); }}
+          style={{ ...STAT_STYLE, cursor: "pointer", fontFamily: "inherit" }}
+        >
           <div style={{ fontSize: "1.4rem", fontWeight: 700, color: "var(--ink)" }}>{squareBales.toLocaleString()}</div>
           <div style={{ fontSize: "0.7rem", color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginTop: 2 }}>Square Bales</div>
-        </div>
-        <div style={STAT_STYLE}>
+          <div style={{ fontSize: "0.68rem", color: "var(--green)", fontWeight: 700, marginTop: 4 }}>Update count</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => { setCountEditType("round"); setCountEditValue(String(roundBales)); }}
+          style={{ ...STAT_STYLE, cursor: "pointer", fontFamily: "inherit" }}
+        >
           <div style={{ fontSize: "1.4rem", fontWeight: 700, color: "var(--ink)" }}>{roundBales.toLocaleString()}</div>
           <div style={{ fontSize: "0.7rem", color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginTop: 2 }}>Round Bales</div>
-        </div>
+          <div style={{ fontSize: "0.68rem", color: "var(--green)", fontWeight: 700, marginTop: 4 }}>Update count</div>
+        </button>
         <div style={STAT_STYLE}>
           <div style={{ fontSize: "1.4rem", fontWeight: 700, color: "var(--ink)" }}>
             {totalTons < 10 ? totalTons.toFixed(1) : Math.round(totalTons)}
@@ -306,6 +380,64 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
           </div>
         )}
       </div>
+
+      {countEditType && (
+        <Card style={{ marginBottom: 12, background: "#f0f7f1" }}>
+          <div style={{ fontFamily: "'Playfair Display', serif", fontWeight: 700, fontSize: "1rem", color: "var(--green)", marginBottom: 10 }}>
+            Update {countEditType} bale count
+          </div>
+          <p style={{ fontSize: "0.82rem", color: "var(--muted)", margin: "0 0 10px" }}>
+            Enter the {countEditType} bales actually on hand. Reducing takes from the oldest lots first. Increasing adds to the newest {countEditType} lot.
+          </p>
+          <Input
+            label={`${countEditType === "round" ? "Round" : "Square"} bales on hand`}
+            type="number"
+            min="0"
+            step="1"
+            value={countEditValue}
+            onChange={e => setCountEditValue(e.target.value)}
+          />
+          <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+            <Btn onClick={handleSaveCountUpdate} disabled={saving || countEditValue === "" || !Number.isInteger(Number(countEditValue)) || Number(countEditValue) < 0} style={{ flex: 1 }}>
+              {saving ? "Saving…" : "Save Count"}
+            </Btn>
+            <Btn variant="secondary" onClick={() => { setCountEditType(null); setCountEditValue(""); }} style={{ flex: 1 }}>
+              Cancel
+            </Btn>
+          </div>
+        </Card>
+      )}
+
+      {pastFeedPreview.eligible.length > 0 && (
+        <Card style={{ marginBottom: 12 }}>
+          {!showPastFeedPreview ? (
+            <div style={{ width: "100%" }}>
+              <Btn variant="secondary" onClick={() => setShowPastFeedPreview(true)}>
+                Apply past pasture feedings
+              </Btn>
+            </div>
+          ) : (
+            <div>
+              <div style={{ fontFamily: "'Playfair Display', serif", fontWeight: 700, fontSize: "1rem", color: "var(--ink)", marginBottom: 8 }}>
+                Apply past pasture feedings?
+              </div>
+              <p style={{ fontSize: "0.88rem", color: "var(--ink2)", margin: "0 0 12px" }}>
+                Subtract {pastFeedPreview.requested} bales logged on Pastures since your first delivery
+                {pastFeedPreview.since ? ` (${pastFeedPreview.since})` : ""}? {pastFeedPreview.from} → {pastFeedPreview.to}
+                {pastFeedPreview.requested > pastFeedPreview.subtract ? ` Inventory stops at 0, so ${pastFeedPreview.subtract} of ${pastFeedPreview.requested} bales will be subtracted.` : ""}
+              </p>
+              <div style={{ display: "flex", gap: 8 }}>
+                <Btn onClick={handleApplyPastFeedings} disabled={saving} style={{ flex: 1 }}>
+                  {saving ? "Saving…" : "Confirm"}
+                </Btn>
+                <Btn variant="secondary" onClick={() => setShowPastFeedPreview(false)} style={{ flex: 1 }}>
+                  Cancel
+                </Btn>
+              </div>
+            </div>
+          )}
+        </Card>
+      )}
 
       {/* Log Delivery button */}
       <button
@@ -783,25 +915,27 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                 {sortedLogs.map(log => {
                   const parentLot = hayLots.find(l => l.id === log.lotId);
                   const isDelivery = log.action === "delivery";
+                  const isAdjustment = log.action === "adjustment";
+                  const adjustmentAdds = isAdjustment && String(log.notes || "").includes("(+)");
                   const isEditingLog = editingLogId === log.id;
                   return (
                     <div
                       key={log.id}
                       style={{
                         display: "flex", alignItems: "flex-start", gap: 10, padding: "8px 10px",
-                        background: isDelivery ? "#f0f7f1" : "#fef9f0",
+                        background: isDelivery || adjustmentAdds ? "#f0f7f1" : "#fef9f0",
                         borderRadius: 6,
-                        borderLeft: `3px solid ${isDelivery ? "var(--green)" : "var(--brass)"}`,
+                        borderLeft: `3px solid ${isDelivery || adjustmentAdds ? "var(--green)" : "var(--brass)"}`,
                       }}
                     >
-                      <span style={{ fontSize: "1rem", flexShrink: 0, marginTop: 1, color: isDelivery ? "var(--green)" : "var(--brass)" }}>
-                        {isDelivery ? "+" : "−"}
+                      <span style={{ fontSize: "1rem", flexShrink: 0, marginTop: 1, color: isDelivery || adjustmentAdds ? "var(--green)" : "var(--brass)" }}>
+                        {isDelivery || adjustmentAdds ? "+" : "−"}
                       </span>
                       <div style={{ flex: 1, minWidth: 0 }}>
                         {isEditingLog && logEditForm ? (
                           <div>
                             <div style={{ fontFamily: "'Playfair Display', serif", fontWeight: 700, fontSize: "0.9rem", color: "var(--brass2, #b8860b)", marginBottom: 10 }}>
-                              Edit {isDelivery ? "Delivery" : "Usage"}
+                              Edit {isDelivery ? "Delivery" : isAdjustment ? "Adjustment" : "Usage"}
                             </div>
                             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                               <Input
@@ -844,8 +978,8 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                           </div>
                         ) : (
                           <>
-                            <div style={{ fontWeight: 600, fontSize: "0.88rem", color: isDelivery ? "var(--green)" : "var(--brass2, #b8860b)" }}>
-                              {isDelivery ? "+" : "−"}{log.quantity} bales · {isDelivery ? "Delivery" : "Usage"}
+                            <div style={{ fontWeight: 600, fontSize: "0.88rem", color: isDelivery || adjustmentAdds ? "var(--green)" : "var(--brass2, #b8860b)" }}>
+                              {isDelivery || adjustmentAdds ? "+" : "−"}{Math.abs(Number(log.quantity) || 0)} bales · {isDelivery ? "Delivery" : isAdjustment ? "Adjustment" : "Usage"}
                             </div>
                             <div style={{ fontSize: "0.75rem", color: "var(--muted)", marginTop: 2 }}>
                               {log.date || "—"}
@@ -853,11 +987,13 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                               {log.pastureId && ` · ${log.pastureId}`}
                               {displayHayLogNotes(log.notes) && ` · ${displayHayLogNotes(log.notes)}`}
                             </div>
-                            <div style={{ marginTop: 8 }}>
-                              <Btn size="sm" variant="brass" onClick={() => startLogEdit(log)}>
-                                Edit
-                              </Btn>
-                            </div>
+                            {!isAdjustment && (
+                              <div style={{ marginTop: 8 }}>
+                                <Btn size="sm" variant="brass" onClick={() => startLogEdit(log)}>
+                                  Edit
+                                </Btn>
+                              </div>
+                            )}
                           </>
                         )}
                       </div>

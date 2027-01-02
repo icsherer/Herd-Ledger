@@ -14,6 +14,7 @@ import {
   MOON_NAMES,
   CASTRATED_TERM_BY_SPECIES,
 } from "./constants.js";
+import { localISODateFromDate } from "./dateUtils.js";
 
 /** True if animal is an adult breeding female (Cow, Heifer, Mare, etc.), not a calf/lamb/pullet. */
 export function isSexuallyMatureFemale(animal) {
@@ -102,7 +103,7 @@ export function getCalculatedWeaningDate(animal) {
   const days = WEANING_AGE_DAYS_BY_SPECIES[animal.species] ?? WEANING_AGE_DAYS_DEFAULT;
   const d = new Date(birth.getTime());
   d.setDate(d.getDate() + days);
-  return d.toISOString().split("T")[0];
+  return localISODateFromDate(d);
 }
 
 /** Expected weaning date for listing: targetWeaningDate if set, else DOB + species default. Returns null if already weaned, no DOB, or animal is 12+ months. */
@@ -175,7 +176,7 @@ export function getNextExpectedHeatDate(animal, supersededThroughDate) {
   let next = new Date(d.getTime());
   next.setDate(next.getDate() + cycleDays);
   while (next.getTime() <= today.getTime()) next.setDate(next.getDate() + cycleDays);
-  return next.toISOString().split("T")[0];
+  return localISODateFromDate(next);
 }
 
 export function isMale(animal) {
@@ -354,7 +355,7 @@ export function dueDate(breedingStr, days) {
   if (!normalized) return null;
   const d = new Date(normalized + "T12:00:00");
   d.setDate(d.getDate() + days);
-  return d.toISOString().split("T")[0];
+  return localISODateFromDate(d);
 }
 
 /** Given a single breeding/exposure date, return due date range using min and max gestation days. */
@@ -470,7 +471,7 @@ export function breedingDateFromDelivery(deliveryDateStr, gestationDays) {
   if (!norm) return null;
   const d = new Date(norm + "T12:00:00");
   d.setDate(d.getDate() - (gestationDays || 283));
-  return d.toISOString().split("T")[0];
+  return localISODateFromDate(d);
 }
 
 /** Parse date string (YYYY-MM-DD or YY-MM-DD); return Date or null if invalid or year > maxYear. Always uses 4-digit year. */

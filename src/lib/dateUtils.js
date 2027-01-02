@@ -42,9 +42,12 @@ export function dateInputValue(value) {
   return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : "";
 }
 
-export function todayLocalISODate() {
-  const d = new Date();
+export function localISODateFromDate(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export function todayLocalISODate() {
+  return localISODateFromDate(new Date());
 }
 
 /** Local calendar date N days from today (YYYY-MM-DD). */

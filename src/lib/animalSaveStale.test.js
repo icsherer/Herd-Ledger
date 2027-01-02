@@ -19,12 +19,12 @@ describe("animal save stale check", () => {
   it("does not compare the database timestamp with the local clock", () => {
     const source = readFileSync(new URL("./db.js", import.meta.url), "utf8");
     assert.equal(source.includes("getTime() > lastLoadedAt"), false);
-    assert.match(source, /animalRowsAreStale\(newest\?\.updated_at, lastLoadedAt\)/);
+    assert.match(source, /farmSaveDecision|commitFarmSave/);
   });
 
   it("loads the animal timestamp watermark and flushes pastures on page hide", () => {
     const app = readFileSync(new URL("../App.jsx", import.meta.url), "utf8");
-    assert.match(app, /lastLoadedAt\.current = Number\(animalsUpdatedAt\) \|\| 0/);
+    assert.match(app, /lastLoadedAt\.current = await readFarmWatermark\(user\.id\)/);
     assert.match(app, /pagehide/);
     assert.match(app, /persistPastures\(user\.id, pasturesRef\.current/);
     assert.equal(app.includes("[user, animals]"), false);

@@ -10,9 +10,9 @@ import {
   applyBaleCountUpdate,
   applyHayLogEdit,
   applyPastPastureFeedings,
+  baleTypeFromLog,
   displayHayLogNotes,
   hayLogPastureFeedId,
-  pastureFeedHayLogNote,
   deliveredQuantityForLot,
   emptyDelivery,
   emptyUsage,
@@ -26,9 +26,10 @@ import {
   lotToEditForm,
   previewPastPastureFeedApply,
   stampHayLotOnNotes,
+  syncLotNotesToDeliveryLogs,
 } from "../lib/hayInventory.js";
 
-export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs, user, pastures, animals = [], pastureFeedLogs = {}, hayHarvestMoves = [], setHayHarvestMoves }) {
+export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs, user, pastures, animals = [], pastureFeedLogs = {}, hayHarvests = [], hayHarvestMoves = [], setHayHarvestMoves }) {
   const [expandedLotId, setExpandedLotId] = useState(null);
   const [editingLotId, setEditingLotId] = useState(null);
   const [editForm, setEditForm] = useState(null);
@@ -58,11 +59,14 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
   const { squareBales, roundBales, totalBales, totalTons, totalValue } = inventoryTotals(hayLots);
   const yearOptions = hayYearOptions(hayLogs, pastureFeedLogs, currentYear);
   const selectedYear = yearOptions.includes(yearView) ? yearView : currentYear;
-  const yearly = hayYearlyTotals({ hayLots, hayLogs, pastureFeedLogs, year: selectedYear });
+  const yearly = hayYearlyTotals({ hayLots, hayLogs, pastureFeedLogs, hayHarvests, year: selectedYear });
+  const harvestsById = new Map((hayHarvests || []).map(harvest => [harvest.id, harvest]));
+  const lotsById = new Map((hayLots || []).map(lot => [lot.id, lot]));
   const calculatedRate = hayDailyRateFromHistory({
     hayLots,
     hayLogs,
     pastureFeedLogs,
+    hayHarvests,
     today: todayLocalISODate(),
   });
   const dailyRate = dailyRateOverride != null
@@ -169,12 +173,16 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
     const existingLot = hayLots.find(l => l.id === editingLotId);
     const updatedLot = lotFromEditForm(existingLot, editForm);
     if (!updatedLot) return;
+    const syncedLogs = syncLotNotesToDeliveryLogs(hayLogs, editingLotId, updatedLot.notes);
+    const changedLogs = syncedLogs.filter((log, index) => log !== hayLogs[index] && log.notes !== hayLogs[index]?.notes);
     setSaving(true);
     try {
       if (user && !user.isGuest) {
         await saveHayLot(user.id, updatedLot);
+        for (const log of changedLogs) await updateHayTransaction(user.id, log);
       }
       setHayLots(prev => prev.map(l => l.id === editingLotId ? updatedLot : l));
+      if (changedLogs.length > 0) setHayLogs(syncedLogs);
       cancelLotEdit();
       setExpandedLotId(null);
     } catch (err) {
@@ -199,10 +207,6 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
       if (!sanitizeDate(logEditForm.date)) window.alert(DATE_WARN_INVALID);
       else window.alert("That quantity is more than this lot can cover.");
       return;
-    }
-    const pastureFeedId = hayLogPastureFeedId(existingLog.notes);
-    if (pastureFeedId) {
-      result.log.notes = pastureFeedHayLogNote(pastureFeedId, logEditForm.notes);
     }
     setSaving(true);
     try {
@@ -1058,6 +1062,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {sortedLogs.map(log => {
                   const parentLot = hayLots.find(l => l.id === log.lotId);
+                  const historyBaleType = baleTypeFromLog(log, lotsById, harvestsById);
                   const isDelivery = log.action === "delivery";
                   const isAdjustment = log.action === "adjustment";
                   const adjustmentAdds = isAdjustment && String(log.notes || "").includes("(+)");
@@ -1127,7 +1132,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                             </div>
                             <div style={{ fontSize: "0.75rem", color: "var(--muted)", marginTop: 2 }}>
                               {log.date || "—"}
-                              {(parentLot || /hayLot:/.test(log.notes || "")) && ` · ${parentLot ? `${parentLot.type} ${parentLot.baleType}` : (String(log.notes).match(/hayLot:([^|\s]+)\|(\S+)/) || []).slice(1).join(" ")}`}
+                              {(parentLot || historyBaleType) && ` · ${parentLot ? `${parentLot.type} ${parentLot.baleType}` : `Hay ${historyBaleType}`}`}
                               {log.pastureId && ` · ${log.pastureId}`}
                               {displayHayLogNotes(log.notes) && ` · ${displayHayLogNotes(log.notes)}`}
                             </div>

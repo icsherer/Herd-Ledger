@@ -11,7 +11,9 @@ import {
   persistExpenses, persistFeederPrograms, persistLoadSales, persistNotes,
   persistPastures, persistPastureFeedLogs, persistSettings, persistOffspring,
   loadHayInventory, loadHayProduction, loadSubscription, logAnimalHistory,
+  fetchFarmUpdatedAt,
 } from './lib/db.js';
+import { FARM_SYNC_CHANNEL } from "./lib/farmSync.js";
 import { animalsNeedingHistorySnapshot } from "./lib/animalHistory.js";
 import { SAVE_DEBOUNCE_MS, runSaveWithRetry, saveStatusLabel, shouldWarnBeforeUnload } from "./lib/saveQueue.js";
 import Dashboard from "./components/Dashboard.jsx";
@@ -255,6 +257,13 @@ export default function App() {
   const saveErrorSticky = useRef(false);
   const pendingSaves = useRef(0);
   const animalsSaveRef = useRef(Promise.resolve());
+  const farmSaveRef = useRef(Promise.resolve());
+
+  function enqueueFarmSave(task) {
+    const next = farmSaveRef.current.catch(() => {}).then(task);
+    farmSaveRef.current = next.then(() => {}, () => {});
+    return next;
+  }
   const pendingFlushes = useRef(new Map());
 
   const isGuest = user?.isGuest === true;
@@ -308,8 +317,12 @@ export default function App() {
     setSaveStatus("saving");
   }
 
-  function finishSave(ok) {
+  function finishSave(ok, skipped = false) {
     pendingSaves.current = Math.max(0, pendingSaves.current - 1);
+    if (skipped) {
+      if (pendingSaves.current === 0 && saveStatus !== "error") setSaveStatus(null);
+      return;
+    }
     if (!ok) markSaveFailed();
     else completeSave();
   }
@@ -441,7 +454,7 @@ export default function App() {
       loadSales: salesData, notes: notesData, pastures: pasturesData,
       pastureBaleCounts: baleCountsData,
       pastureFeedLogs: feedLogsData, settings: settingsData, offspring: offspringData,
-      animalsUpdatedAt,
+      animalsUpdatedAt, farmUpdatedAt,
     }) => {
       const { gestations: cleanedGestations, offspring: cleanedOffspring } =
         cleanupOrphanedRecords(animalsData, gestationsData, offspringData);
@@ -461,7 +474,7 @@ export default function App() {
       setLoadSales(salesData);
       setTasks(tasksData);
       setContacts(contactsData);
-      lastLoadedAt.current = Number(animalsUpdatedAt) || 0;
+      lastLoadedAt.current = Math.max(Number(farmUpdatedAt) || 0, Number(animalsUpdatedAt) || 0);
       setLoadDone(true);
     }).catch(err => {
       console.error('[DB] loadAllData failed:', err);
@@ -475,6 +488,33 @@ export default function App() {
 
   // Tracks when data was last loaded or persisted — used to detect external DB changes
   const lastLoadedAt = useRef(0);
+  const farmChannelRef = useRef(null);
+
+  function farmSync() {
+    return {
+      lastLoadedAt: lastLoadedAt.current,
+      onStaleData: async () => {
+        const fresh = await loadAllData(user.id);
+        lastLoadedAt.current = Math.max(Number(fresh.farmUpdatedAt) || 0, Number(fresh.animalsUpdatedAt) || 0);
+        setAnimals(fresh.animals);
+        setGestations(fresh.gestations);
+        setNotes(fresh.notes);
+        setOffspring(fresh.offspring && typeof fresh.offspring === "object" ? fresh.offspring : {});
+        setPastures(fresh.pastures);
+        setPastureBaleCounts(fresh.pastureBaleCounts && typeof fresh.pastureBaleCounts === "object" ? fresh.pastureBaleCounts : {});
+        setPastureFeedLogs(fresh.pastureFeedLogs);
+        lastHistoryAnimals.current = fresh.animals;
+      },
+    };
+  }
+
+  function notifyOtherTabs() {
+    try {
+      farmChannelRef.current?.postMessage({ userId: user?.id, at: lastLoadedAt.current });
+    } catch {
+      // Other tabs still refresh on focus if BroadcastChannel is unavailable.
+    }
+  }
 
   // Refs always mirror latest state so debounced callbacks never close over stale values.
   // Updating .current during render is intentional; doing it in an effect would let a save run on stale data.
@@ -555,14 +595,16 @@ export default function App() {
     const run = async () => {
       beginSave();
       let skipped = false;
-      const save = animalsSaveRef.current.catch(() => {}).then(() => runSaveWithRetry(async () => {
+      const save = enqueueFarmSave(() => runSaveWithRetry(async () => {
         const result = await persistAnimals(user.id, animalsRef.current, {
           lastLoadedAt: lastLoadedAt.current,
           onStaleData: async () => {
             const fresh = await loadAllData(user.id);
-            lastLoadedAt.current = Number(fresh.animalsUpdatedAt) || 0;
+            lastLoadedAt.current = Math.max(Number(fresh.farmUpdatedAt) || 0, Number(fresh.animalsUpdatedAt) || 0);
             setAnimals(fresh.animals);
+            setGestations(fresh.gestations);
             setNotes(fresh.notes);
+            setOffspring(fresh.offspring && typeof fresh.offspring === "object" ? fresh.offspring : {});
             setPastures(fresh.pastures);
             setPastureBaleCounts(fresh.pastureBaleCounts && typeof fresh.pastureBaleCounts === "object" ? fresh.pastureBaleCounts : {});
             setPastureFeedLogs(fresh.pastureFeedLogs);
@@ -573,7 +615,7 @@ export default function App() {
           skipped = true;
           return;
         }
-        if (result?.updatedAt) lastLoadedAt.current = result.updatedAt;
+        if (result?.updatedAt) lastLoadedAt.current = Math.max(Number(lastLoadedAt.current) || 0, Number(result.updatedAt) || 0);
         const changedAnimals = animalsNeedingHistorySnapshot(lastHistoryAnimals.current, animalsRef.current);
         if (changedAnimals.length > 0) logAnimalHistory(user.id, changedAnimals);
         lastHistoryAnimals.current = animalsRef.current;
@@ -581,7 +623,8 @@ export default function App() {
       animalsSaveRef.current = save.catch(() => {});
       try {
         await save;
-        finishSave(!skipped);
+        if (!skipped) notifyOtherTabs();
+        finishSave(!skipped, skipped);
       } catch { finishSave(false); }
     };
     pendingFlushes.current.set("animals", run);
@@ -599,9 +642,14 @@ export default function App() {
     const t = setTimeout(async () => {
       beginSave();
       try {
-        await animalsSaveRef.current;
-        await runSaveWithRetry(() => persistGestations(user.id, gestationsRef.current));
-        finishSave(true);
+        let skipped = false;
+        await enqueueFarmSave(() => runSaveWithRetry(async () => {
+          const result = await persistGestations(user.id, gestationsRef.current, farmSync());
+          skipped = Boolean(result?.skipped);
+          if (result?.updatedAt) lastLoadedAt.current = Math.max(Number(lastLoadedAt.current) || 0, Number(result.updatedAt) || 0);
+        }));
+        if (!skipped) notifyOtherTabs();
+        finishSave(!skipped, skipped);
       } catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
@@ -613,7 +661,16 @@ export default function App() {
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
       beginSave();
-      try { await runSaveWithRetry(() => persistNotes(user.id, notesRef.current)); finishSave(true); }
+      try {
+        let skipped = false;
+        await enqueueFarmSave(() => runSaveWithRetry(async () => {
+          const result = await persistNotes(user.id, notesRef.current, farmSync());
+          skipped = Boolean(result?.skipped);
+          if (result?.updatedAt) lastLoadedAt.current = Math.max(Number(lastLoadedAt.current) || 0, Number(result.updatedAt) || 0);
+        }));
+        if (!skipped) notifyOtherTabs();
+        finishSave(!skipped, skipped);
+      }
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
@@ -625,7 +682,16 @@ export default function App() {
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
       beginSave();
-      try { await runSaveWithRetry(() => persistOffspring(user.id, offspringRef.current)); finishSave(true); }
+      try {
+        let skipped = false;
+        await enqueueFarmSave(() => runSaveWithRetry(async () => {
+          const result = await persistOffspring(user.id, offspringRef.current, farmSync());
+          skipped = Boolean(result?.skipped);
+          if (result?.updatedAt) lastLoadedAt.current = Math.max(Number(lastLoadedAt.current) || 0, Number(result.updatedAt) || 0);
+        }));
+        if (!skipped) notifyOtherTabs();
+        finishSave(!skipped, skipped);
+      }
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
@@ -661,7 +727,16 @@ export default function App() {
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
       beginSave();
-      try { await runSaveWithRetry(() => persistPastures(user.id, pasturesRef.current, pastureBaleCountsRef.current)); finishSave(true); }
+      try {
+        let skipped = false;
+        await enqueueFarmSave(() => runSaveWithRetry(async () => {
+          const result = await persistPastures(user.id, pasturesRef.current, pastureBaleCountsRef.current, farmSync());
+          skipped = Boolean(result?.skipped);
+          if (result?.updatedAt) lastLoadedAt.current = Math.max(Number(lastLoadedAt.current) || 0, Number(result.updatedAt) || 0);
+        }));
+        if (!skipped) notifyOtherTabs();
+        finishSave(!skipped, skipped);
+      }
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
@@ -673,7 +748,16 @@ export default function App() {
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
       beginSave();
-      try { await runSaveWithRetry(() => persistPastureFeedLogs(user.id, pastureFeedLogsRef.current)); finishSave(true); }
+      try {
+        let skipped = false;
+        await enqueueFarmSave(() => runSaveWithRetry(async () => {
+          const result = await persistPastureFeedLogs(user.id, pastureFeedLogsRef.current, farmSync());
+          skipped = Boolean(result?.skipped);
+          if (result?.updatedAt) lastLoadedAt.current = Math.max(Number(lastLoadedAt.current) || 0, Number(result.updatedAt) || 0);
+        }));
+        if (!skipped) notifyOtherTabs();
+        finishSave(!skipped, skipped);
+      }
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
@@ -748,19 +832,56 @@ export default function App() {
       const jobs = [...pendingFlushes.current.values()];
       pendingFlushes.current.clear();
       jobs.forEach(run => { run(); });
-      persistPastures(user.id, pasturesRef.current, pastureBaleCountsRef.current).catch(err => {
+      persistPastures(user.id, pasturesRef.current, pastureBaleCountsRef.current, farmSync()).catch(err => {
         console.error("[DB] pasture flush failed:", err);
       });
-      persistAnimals(user.id, animalsRef.current).catch(err => {
+      persistAnimals(user.id, animalsRef.current, farmSync()).catch(err => {
         console.error("[DB] animal flush failed:", err);
       });
-      persistNotes(user.id, notesRef.current).catch(err => {
+      persistNotes(user.id, notesRef.current, farmSync()).catch(err => {
         console.error("[DB] notes flush failed:", err);
       });
     };
     window.addEventListener("pagehide", flush);
     return () => window.removeEventListener("pagehide", flush);
   }, [user?.id, user?.isGuest]); // eslint-disable-line react-hooks/exhaustive-deps -- flush reads the latest refs; user identity changes more often than id
+
+  useEffect(() => {
+    if (!user || user.isGuest) return undefined;
+    const reloadIfNewer = async () => {
+      if (!initialLoadDone.current || pendingSaves.current > 0) return;
+      try {
+        const newest = await fetchFarmUpdatedAt(user.id);
+        if (newest && newest > (Number(lastLoadedAt.current) || 0)) {
+          await farmSync().onStaleData();
+        }
+      } catch (err) {
+        console.error("[DB] farm refresh failed:", err);
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") reloadIfNewer();
+    };
+    let channel = null;
+    try {
+      channel = new BroadcastChannel(FARM_SYNC_CHANNEL);
+      farmChannelRef.current = channel;
+      channel.onmessage = (event) => {
+        if (event?.data?.userId && event.data.userId !== user.id) return;
+        reloadIfNewer();
+      };
+    } catch {
+      channel = null;
+    }
+    window.addEventListener("focus", reloadIfNewer);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", reloadIfNewer);
+      document.removeEventListener("visibilitychange", onVisible);
+      channel?.close();
+      if (farmChannelRef.current === channel) farmChannelRef.current = null;
+    };
+  }, [user?.id, user?.isGuest]); // eslint-disable-line react-hooks/exhaustive-deps -- refresh uses latest refs
 
   // Mirror loadDone into the ref AFTER all persist effects run (effects fire in source order).
   // This ensures persist effects see initialLoadDone.current === false on the first post-load

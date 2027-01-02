@@ -8,6 +8,7 @@ describe("migration filenames", () => {
     assert.equal(files.includes("20261229174742_persist_missing_ui_fields.sql"), true);
     assert.equal(files.includes("20270102163831_hay_production.sql"), true);
     assert.equal(files.includes("20270102172132_lock_down_storage.sql"), true);
+    assert.equal(files.includes("20270102184340_hotfix_drop_racing_animal_fks.sql"), true);
     assert.equal(files.includes("20261229180000_persist_missing_ui_fields.sql"), false);
     assert.equal(files.includes("20270102160000_hay_production.sql"), false);
     assert.equal(files.includes("20270102170000_lock_down_storage.sql"), false);

@@ -737,6 +737,22 @@ export async function deleteHayHarvest(userId, harvestId) {
   }
 }
 
+export async function moveHayHarvestToInventory(payload) {
+  const { error } = await supabase.rpc('move_hay_harvest_to_inventory', payload);
+  if (error) {
+    console.error('[DB] moveHayHarvestToInventory error:', error);
+    throw error;
+  }
+}
+
+export async function saveHayHarvestSaleRpc(payload) {
+  const { error } = await supabase.rpc('save_hay_harvest_sale', payload);
+  if (error) {
+    console.error('[DB] saveHayHarvestSaleRpc error:', error);
+    throw error;
+  }
+}
+
 export async function saveHayHarvestMove(userId, move) {
   const { error } = await supabase.from('hay_harvest_moves').insert({
     id: move.id,

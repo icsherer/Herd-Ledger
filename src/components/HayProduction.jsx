@@ -6,11 +6,9 @@ import { formatCompactDollar } from "../lib/helpers.js";
 import {
   deleteHayHarvest,
   deleteHaySale,
-  logHayTransaction,
+  moveHayHarvestToInventory,
   saveHayHarvest,
-  saveHayHarvestMove,
-  saveHayLot,
-  saveHaySale,
+  saveHayHarvestSaleRpc,
 } from "../lib/db.js";
 import {
   HAY_TYPES,
@@ -138,9 +136,20 @@ export default function HayProduction({
     setSaving(true);
     try {
       if (user && !user.isGuest) {
-        await saveHayLot(user.id, lot);
-        await logHayTransaction(user.id, log);
-        await saveHayHarvestMove(user.id, move);
+        await moveHayHarvestToInventory({
+          p_harvest_id: harvest.id,
+          p_quantity: qty,
+          p_pasture_id: action.pastureId || null,
+          p_lot_id: lot.id,
+          p_log_id: log.id,
+          p_move_id: move.id,
+          p_moved_on: today,
+          p_bale_type: lot.baleType,
+          p_weight_per_bale: lot.weightPerBale,
+          p_lot_notes: lot.notes,
+          p_log_notes: log.notes,
+          p_cutting_number: lot.cuttingNumber,
+        });
       }
       setHayLots(prev => [lot, ...prev]);
       setHayLogs(prev => [log, ...prev]);
@@ -174,7 +183,17 @@ export default function HayProduction({
     };
     setSaving(true);
     try {
-      if (user && !user.isGuest) await saveHaySale(user.id, sale);
+      if (user && !user.isGuest) {
+        await saveHayHarvestSaleRpc({
+          p_sale_id: sale.id,
+          p_harvest_id: harvest.id,
+          p_quantity: sale.quantity,
+          p_buyer_name: sale.buyerName,
+          p_sale_date: sale.saleDate,
+          p_price_per_bale: sale.pricePerBale,
+          p_total_amount: sale.totalAmount,
+        });
+      }
       setHaySales(prev => existing ? prev.map(item => item.id === sale.id ? sale : item) : [sale, ...prev]);
       setAction(null);
     } catch (err) {

@@ -1666,7 +1666,8 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
       const prevRec = isEdit ? offspringForMother.find(c => c.id === editingOffspringId) : null;
       const matchingGestation = isEdit
         ? (gestations || []).find(g => g.calf?.animalId === editingOffspringId) || null
-        : findGestationForCalf(gestations, a.id, rec.dob);
+        : ((deliveringGestationId && (gestations || []).find(g => g.id === deliveringGestationId && g.animalId === a.id))
+          || findGestationForCalf(gestations, a.id, rec.dob));
       const existingAnimal = isEdit ? animals.find(an => an.id === editingOffspringId) : null;
       const usableSireId = (id) => (id && id !== "unknown" ? id : undefined);
       const sireIdFromGestation = usableSireId(matchingGestation?.sireAnimalId)

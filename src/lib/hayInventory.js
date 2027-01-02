@@ -93,6 +93,94 @@ export function displayHayLogNotes(notes) {
   return text || null;
 }
 
+export function deliveredQuantityForLot(lot, hayLogs) {
+  if (!lot) return null;
+  const deliveries = (hayLogs || []).filter(log => log.lotId === lot.id && log.action === "delivery");
+  if (deliveries.length === 0) return null;
+  return deliveries.reduce((sum, log) => sum + (Number(log.quantity) || 0), 0);
+}
+
+function yearOf(date) {
+  const year = String(date || "").slice(0, 4);
+  return /^\d{4}$/.test(year) ? year : null;
+}
+
+function addBaleQty(bucket, baleType, quantity) {
+  const qty = Number(quantity) || 0;
+  if (baleType === "round") bucket.round += qty;
+  else if (baleType === "square") bucket.square += qty;
+  else bucket.other += qty;
+}
+
+export function hayYearOptions(hayLogs, pastureFeedLogs, currentYear) {
+  const years = new Set();
+  if (currentYear) years.add(String(currentYear));
+  for (const log of hayLogs || []) {
+    const year = yearOf(log.date);
+    if (year) years.add(year);
+  }
+  for (const entry of flattenPastureFeedLogs(pastureFeedLogs)) {
+    if (!isHayFeedType(entry.feedType)) continue;
+    const year = yearOf(entry.date);
+    if (year) years.add(year);
+  }
+  return [...years].sort((a, b) => b.localeCompare(a));
+}
+
+/**
+ * Yearly delivered comes from delivery logs. Yearly used counts each manual
+ * usage log and each pasture hay feeding once. Linked usage logs are skipped
+ * when the pasture feeding itself is counted, and count-baseline markers are
+ * ignored.
+ */
+export function hayYearlyTotals({ hayLots, hayLogs, pastureFeedLogs, year }) {
+  const selectedYear = String(year || "");
+  const lotsById = new Map((hayLots || []).map(lot => [lot.id, lot]));
+  const delivered = { round: 0, square: 0, other: 0 };
+  const used = { round: 0, square: 0, other: 0 };
+  const feeds = flattenPastureFeedLogs(pastureFeedLogs).filter(entry => isHayFeedType(entry.feedType));
+  const countedFeedIds = new Set();
+
+  for (const log of hayLogs || []) {
+    if (log.action !== "delivery" || yearOf(log.date) !== selectedYear) continue;
+    addBaleQty(delivered, lotsById.get(log.lotId)?.baleType, log.quantity);
+  }
+
+  for (const entry of feeds) {
+    if (yearOf(entry.date) !== selectedYear) continue;
+    countedFeedIds.add(String(entry.id));
+    const linked = linkedHayLogsForPastureFeed(hayLogs, entry.id)
+      .filter(log => log.action === "usage" && !isCountBaselineLog(log) && (Number(log.quantity) || 0) > 0);
+    if (linked.length > 0) {
+      for (const log of linked) {
+        addBaleQty(used, lotsById.get(log.lotId)?.baleType, log.quantity);
+      }
+    } else {
+      addBaleQty(used, resolveBaleTypeForFeed(entry.feedType, hayLots), entry.quantity);
+    }
+  }
+
+  for (const log of hayLogs || []) {
+    if (log.action !== "usage" || isCountBaselineLog(log)) continue;
+    if ((Number(log.quantity) || 0) <= 0) continue;
+    if (yearOf(log.date) !== selectedYear) continue;
+    const feedId = hayLogPastureFeedId(log.notes);
+    if (feedId && countedFeedIds.has(feedId)) continue;
+    addBaleQty(used, lotsById.get(log.lotId)?.baleType, log.quantity);
+  }
+
+  return {
+    deliveredRound: delivered.round,
+    deliveredSquare: delivered.square,
+    deliveredOther: delivered.other,
+    deliveredTotal: delivered.round + delivered.square + delivered.other,
+    usedRound: used.round,
+    usedSquare: used.square,
+    usedOther: used.other,
+    usedTotal: used.round + used.square + used.other,
+  };
+}
+
 export function inventoryTotals(hayLots) {
   const lots = hayLots || [];
   const squareBales = lots.reduce((s, l) => l.baleType === "square" ? s + (Number(l.quantity) || 0) : s, 0);

@@ -12,8 +12,11 @@ import {
   displayHayLogNotes,
   hayLogPastureFeedId,
   pastureFeedHayLogNote,
+  deliveredQuantityForLot,
   emptyDelivery,
   emptyUsage,
+  hayYearOptions,
+  hayYearlyTotals,
   inventoryTotals,
   logToEditForm,
   lotFromEditForm,
@@ -37,8 +40,13 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
   const [countEditType, setCountEditType] = useState(null);
   const [countEditValue, setCountEditValue] = useState("");
   const [showPastFeedPreview, setShowPastFeedPreview] = useState(false);
+  const currentYear = todayLocalISODate().slice(0, 4);
+  const [yearView, setYearView] = useState(currentYear);
 
   const { squareBales, roundBales, totalBales, totalTons, totalValue } = inventoryTotals(hayLots);
+  const yearOptions = hayYearOptions(hayLogs, pastureFeedLogs, currentYear);
+  const selectedYear = yearOptions.includes(yearView) ? yearView : currentYear;
+  const yearly = hayYearlyTotals({ hayLots, hayLogs, pastureFeedLogs, year: selectedYear });
   const rate = Number(dailyRate) || 0;
   const daysRemaining = rate > 0 && totalBales > 0 ? Math.floor(totalBales / rate) : null;
   const lowStock = daysRemaining !== null && daysRemaining < 30;
@@ -351,6 +359,49 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
         </div>
       </div>
 
+      <Card style={{ marginBottom: 16, padding: "16px 18px" }}>
+        <div className="hl-hay-year-head">
+          <div>
+            <div style={{ fontFamily: "'Playfair Display', serif", fontWeight: 700, color: "var(--ink)", fontSize: "0.95rem" }}>
+              Yearly hay totals
+            </div>
+            <div style={{ fontSize: "0.8rem", color: "var(--muted)", marginTop: 2 }}>
+              Delivered stays at the original delivery amount. Used counts hay usage and pasture hay feedings once.
+            </div>
+          </div>
+          <label className="hl-hay-year-select">
+            Year
+            <select value={selectedYear} onChange={e => setYearView(e.target.value)}>
+              {yearOptions.map(year => <option key={year} value={year}>{year}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="hl-hay-year-grid">
+          <div className="hl-hay-year-stat">
+            <div className="hl-hay-stat-value">{yearly.deliveredTotal.toLocaleString()}</div>
+            <div className="hl-hay-stat-label">Delivered</div>
+            <div className="hl-hay-year-split">
+              {yearly.deliveredRound.toLocaleString()} round · {yearly.deliveredSquare.toLocaleString()} square
+              {yearly.deliveredOther > 0 ? ` · ${yearly.deliveredOther.toLocaleString()} unmatched` : ""}
+            </div>
+          </div>
+          <div className="hl-hay-year-stat">
+            <div className="hl-hay-stat-value">{yearly.usedTotal.toLocaleString()}</div>
+            <div className="hl-hay-stat-label">Used</div>
+            <div className="hl-hay-year-split">
+              {yearly.usedRound.toLocaleString()} round · {yearly.usedSquare.toLocaleString()} square
+              {yearly.usedOther > 0 ? ` · ${yearly.usedOther.toLocaleString()} unmatched` : ""}
+            </div>
+          </div>
+        </div>
+        {(yearly.deliveredOther > 0 || yearly.usedOther > 0) && (
+          <div style={{ fontSize: "0.78rem", color: "var(--muted)", marginTop: 8 }}>
+            {yearly.deliveredOther > 0 ? `${yearly.deliveredOther.toLocaleString()} delivered bales are not marked round or square. ` : ""}
+            {yearly.usedOther > 0 ? `${yearly.usedOther.toLocaleString()} used bales could not be matched to round or square.` : ""}
+          </div>
+        )}
+      </Card>
+
       {lowStock && (
         <div className="hl-hay-alert" role="status">
           Low stock — about {daysRemaining} day{daysRemaining === 1 ? "" : "s"} of hay remaining at the current feeding rate.
@@ -580,6 +631,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
             const isEditing = editingLotId === lot.id;
             const isUsage = usageLotId === lot.id;
             const lotTons = ((Number(lot.quantity) || 0) * (Number(lot.weightPerBale) || 0)) / 2000;
+            const deliveredQty = deliveredQuantityForLot(lot, hayLogs);
             return (
               <Card key={lot.id} style={{ cursor: "pointer", padding: "14px 16px" }}>
                 {/* Card header */}
@@ -594,16 +646,22 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                         {lot.type} · {lot.baleType.charAt(0).toUpperCase() + lot.baleType.slice(1)} Bales
                       </div>
                       <div className="hl-hay-lot-sub" style={{ fontSize: "0.8rem", color: "var(--muted)", marginTop: 2 }}>
-                        <span style={{ fontWeight: 600, color: lot.quantity === 0 ? "var(--danger2, #c0392b)" : "var(--green)" }}>
-                          {lot.quantity.toLocaleString()} bales
+                        <span style={{ fontWeight: 600, color: "var(--green)" }}>
+                          {deliveredQty != null ? `${deliveredQty.toLocaleString()} delivered` : `${lot.quantity.toLocaleString()} on hand`}
                         </span>
+                        {deliveredQty != null && (
+                          <span style={{ fontWeight: 600, color: lot.quantity === 0 ? "var(--danger2, #c0392b)" : "var(--ink)" }}>
+                            {" · "}{lot.quantity.toLocaleString()} on hand
+                          </span>
+                        )}
                         {lot.pastureId && <span> · {lot.pastureId}</span>}
                         {lot.quantity === 0 && <span style={{ color: "var(--danger2, #c0392b)", marginLeft: 6 }}>Depleted</span>}
                       </div>
                     </div>
                   </div>
                   <div className="hl-hay-lot-meta">
-                    <span><strong style={{ color: lot.quantity === 0 ? "var(--danger2, #c0392b)" : "var(--ink)" }}>{lot.quantity.toLocaleString()}</strong> bales</span>
+                    {deliveredQty != null && <span><strong style={{ color: "var(--ink)" }}>{deliveredQty.toLocaleString()}</strong> delivered</span>}
+                    <span><strong style={{ color: lot.quantity === 0 ? "var(--danger2, #c0392b)" : "var(--ink)" }}>{lot.quantity.toLocaleString()}</strong> on hand</span>
                     <span><strong style={{ color: "var(--ink)" }}>{lotTons.toFixed(1)}</strong> T</span>
                     <span>{lot.pastureId || "No pasture"}</span>
                     {lot.quantity === 0 && <span style={{ color: "var(--danger2, #c0392b)", fontWeight: 700 }}>Depleted</span>}
@@ -708,7 +766,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                       <div style={{ display: "flex", gap: 8 }}>
                         <div style={{ flex: 1 }}>
                           <Input
-                            label="Quantity (bales)"
+                            label="Bales on hand"
                             type="number"
                             min="0"
                             value={editForm.quantity}

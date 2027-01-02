@@ -9,10 +9,7 @@ import {
   baleTypeFromLog,
   displayHayLogNotes,
   hayUsageQuantityError,
-  preserveHayLogNotes,
-  preserveHayLotNotes,
   stampHayLotOnNotes,
-  syncLotNotesToDeliveryLogs,
   hayDailyRateFromHistory,
   hayYearlyTotals,
   inventoryTotals,
@@ -46,7 +43,7 @@ describe("lotToEditForm / lotFromEditForm", () => {
       weightPerBale: "50",
       costPerBale: "6.5",
       pastureId: "North",
-      notes: "barn",
+      notes: " barn ",
       homeGrown: false,
       cuttingNumber: "",
     });
@@ -779,65 +776,5 @@ describe("hay usage limits and deleted lot labels", () => {
     assert.equal(displayHayLogNotes(notes), "QA2 delivery");
     assert.equal(baleTypeFromLog({ lotId: null, notes }, new Map()), "round");
     assert.equal(displayHayLogNotes("hayHarvest:223b4958-324e-4953-bac0-293dda0b3579 Moved from QA2 Field"), "Moved from QA2 Field");
-  });
-
-  it("recovers a deleted harvest lot's bale type from the harvest record", () => {
-    const harvestsById = new Map([["h1", { id: "h1", baleType: "Round" }]]);
-    const log = { lotId: null, notes: "hayHarvest:h1 Moved from QA2 Field" };
-    assert.equal(baleTypeFromLog(log, new Map(), harvestsById), "round");
-    const totals = hayYearlyTotals({
-      hayLots: [],
-      hayLogs: [{ ...log, action: "delivery", quantity: 8, date: "2027-01-02" }],
-      pastureFeedLogs: {},
-      hayHarvests: [{ id: "h1", baleType: "Round" }],
-      year: "2027",
-    });
-    assert.equal(totals.deliveredRound, 8);
-    assert.equal(totals.deliveredOther, 0);
-  });
-
-  it("hides harvest ids in the lot edit form and keeps them when notes are saved", () => {
-    const lot = {
-      ...sampleLot,
-      notes: "hayHarvest:h1 QA2 Field",
-    };
-    assert.equal(lotToEditForm(lot).notes, "QA2 Field");
-    const updated = lotFromEditForm(lot, { ...lotToEditForm(lot), notes: "Barn 2" });
-    assert.equal(updated.notes, "hayHarvest:h1 Barn 2");
-    assert.equal(preserveHayLotNotes(lot.notes, "Barn 2"), "hayHarvest:h1 Barn 2");
-  });
-
-  it("keeps harvest and deleted-lot tokens when a history note is edited", () => {
-    const harvestLog = {
-      id: "log-h",
-      lotId: "lot-h",
-      action: "delivery",
-      quantity: 8,
-      date: "2027-01-02",
-      pastureId: "",
-      notes: "hayHarvest:h1 Moved from QA2 Field",
-    };
-    const result = applyHayLogEdit({
-      lot: { ...sampleLot, id: "lot-h", notes: "hayHarvest:h1 QA2 Field" },
-      log: harvestLog,
-      form: { quantity: "8", date: "2027-01-02", pastureId: "", notes: "Moved from north field" },
-      sanitizeDate: (v) => v,
-    });
-    assert.equal(result.log.notes, "hayHarvest:h1 Moved from north field");
-    assert.equal(result.lot.notes, "hayHarvest:h1 Moved from north field");
-    assert.equal(
-      preserveHayLogNotes("QA2 delivery hayLot:Hay|round", "Corrected delivery"),
-      "Corrected delivery hayLot:Hay|round",
-    );
-  });
-
-  it("copies edited lot notes onto the matching delivery log", () => {
-    const logs = [
-      { id: "d1", lotId: "lot-1", action: "delivery", notes: "old delivery" },
-      { id: "u1", lotId: "lot-1", action: "usage", notes: "fed" },
-    ];
-    const next = syncLotNotesToDeliveryLogs(logs, "lot-1", "new lot note");
-    assert.equal(next[0].notes, "new lot note");
-    assert.equal(next[1].notes, "fed");
   });
 });

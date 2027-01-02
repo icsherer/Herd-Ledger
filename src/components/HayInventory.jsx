@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Card, Btn, Input, Select, Textarea, SectionTitle } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
-import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
+import { sanitizeDate, todayLocalISODate, DATE_WARN_INVALID } from "../lib/dateUtils.js";
 import { formatCompactDollar } from "../lib/helpers.js";
 import { saveHayLot, logHayTransaction, updateHayTransaction, deleteHayLot } from "../lib/db.js";
 import {
@@ -106,6 +106,11 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
   async function handleSaveDelivery() {
     const qty = Number(deliveryForm.quantity);
     if (!qty || qty <= 0) return;
+    const deliveryDate = sanitizeDate(deliveryForm.date);
+    if (!deliveryDate) {
+      window.alert(DATE_WARN_INVALID);
+      return;
+    }
     setSaving(true);
     const lot = {
       id: crypto.randomUUID(),
@@ -124,7 +129,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
       lotId: lot.id,
       action: "delivery",
       quantity: qty,
-      date: sanitizeDate(deliveryForm.date) || todayLocalISODate(),
+      date: deliveryDate,
       pastureId: deliveryForm.pastureId || null,
       notes: deliveryForm.notes || null,
     };
@@ -175,7 +180,10 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
       form: logEditForm,
       sanitizeDate,
     });
-    if (!result) return;
+    if (!result) {
+      if (!sanitizeDate(logEditForm.date)) window.alert(DATE_WARN_INVALID);
+      return;
+    }
     const pastureFeedId = hayLogPastureFeedId(existingLog.notes);
     if (pastureFeedId) {
       result.log.notes = pastureFeedHayLogNote(pastureFeedId, logEditForm.notes);
@@ -203,6 +211,11 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
     if (!qty || qty <= 0) return;
     const lot = hayLots.find(l => l.id === usageLotId);
     if (!lot) return;
+    const usageDate = sanitizeDate(usageForm.date);
+    if (!usageDate) {
+      window.alert(DATE_WARN_INVALID);
+      return;
+    }
     setSaving(true);
     const usedQty = Math.min(qty, lot.quantity);
     const updatedLot = { ...lot, quantity: lot.quantity - usedQty };
@@ -211,7 +224,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
       lotId: usageLotId,
       action: "usage",
       quantity: usedQty,
-      date: sanitizeDate(usageForm.date) || todayLocalISODate(),
+      date: usageDate,
       pastureId: usageForm.pastureId || null,
       notes: usageForm.notes || null,
     };
@@ -605,7 +618,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
             <DateInputWithValidation
               label="Delivery Date"
               value={deliveryForm.date}
-              onChange={val => setDeliveryForm(f => ({ ...f, date: val }))}
+              onValueChange={val => setDeliveryForm(f => ({ ...f, date: val }))}
             />
             {pastureOptions.length > 0 && (
               <Select
@@ -898,7 +911,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                       <DateInputWithValidation
                         label="Date Used"
                         value={usageForm.date}
-                        onChange={val => setUsageForm(f => ({ ...f, date: val }))}
+                        onValueChange={val => setUsageForm(f => ({ ...f, date: val }))}
                       />
                       {pastureOptions.length > 0 && (
                         <Select
@@ -1032,7 +1045,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                               <DateInputWithValidation
                                 label={isDelivery ? "Delivery Date" : "Date Used"}
                                 value={logEditForm.date}
-                                onChange={val => setLogEditForm(f => ({ ...f, date: val }))}
+                                onValueChange={val => setLogEditForm(f => ({ ...f, date: val }))}
                               />
                               {pastureOptions.length > 0 && (
                                 <Select

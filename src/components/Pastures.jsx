@@ -345,6 +345,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
     const log = getFeedLog(markEmptyPasture);
     const lastWithoutEmpty = log.find(e => e.emptyDate == null);
     if (!lastWithoutEmpty) return;
+    if (markEmptyDate && !sanitizeDate(markEmptyDate)) return;
     const emptyDate = sanitizeDate(markEmptyDate) || todayLocalISODate();
     const fromDate = new Date((lastWithoutEmpty.date || "") + "T12:00:00");
     const toDate = new Date(emptyDate + "T12:00:00");

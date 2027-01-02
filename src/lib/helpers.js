@@ -533,6 +533,7 @@ export function getAgeBasedSexTerm(animal, gestations) {
     case "Cattle":
     case "Bison":
       if (castrated) return months < 6 ? "Steer Calf" : "Steer";
+      if (animal.sex === "Cow") return "Cow";
       if (months < 6) return isMaleStored ? "Bull Calf" : "Heifer Calf";
       if (months < 24) return isMaleStored ? "Bull Calf" : "Heifer";
       return isMaleStored ? "Bull" : (hasBredOrCalved ? "Cow" : "Heifer");

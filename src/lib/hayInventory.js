@@ -282,10 +282,11 @@ export function applyHayLogEdit({ lot, log, form, sanitizeDate }) {
   }
 
   const dateSan = typeof sanitizeDate === "function" ? sanitizeDate(form.date) : form.date;
+  if (!dateSan) return null;
   const nextLog = {
     ...log,
     quantity: appliedQty,
-    date: dateSan || log.date || null,
+    date: dateSan,
     pastureId: form.pastureId || null,
     notes: form.notes || null,
   };

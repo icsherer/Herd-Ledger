@@ -255,6 +255,7 @@ export default function App() {
   const saveErrorSticky = useRef(false);
   const pendingSaves = useRef(0);
   const animalsSaveRef = useRef(Promise.resolve());
+  const pendingFlushes = useRef(new Map());
 
   const isGuest = user?.isGuest === true;
   const isProUser = subscription.status === 'active' || subscription.status === 'trialing' || subscription.grandfathered;
@@ -440,6 +441,7 @@ export default function App() {
       loadSales: salesData, notes: notesData, pastures: pasturesData,
       pastureBaleCounts: baleCountsData,
       pastureFeedLogs: feedLogsData, settings: settingsData, offspring: offspringData,
+      animalsUpdatedAt,
     }) => {
       const { gestations: cleanedGestations, offspring: cleanedOffspring } =
         cleanupOrphanedRecords(animalsData, gestationsData, offspringData);
@@ -459,7 +461,7 @@ export default function App() {
       setLoadSales(salesData);
       setTasks(tasksData);
       setContacts(contactsData);
-      lastLoadedAt.current = Date.now();
+      lastLoadedAt.current = Number(animalsUpdatedAt) || 0;
       setLoadDone(true);
     }).catch(err => {
       console.error('[DB] loadAllData failed:', err);
@@ -550,30 +552,45 @@ export default function App() {
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
-    const t = setTimeout(async () => {
+    const run = async () => {
       beginSave();
-      const save = runSaveWithRetry(async () => {
-        await persistAnimals(user.id, animalsRef.current, {
+      let skipped = false;
+      const save = animalsSaveRef.current.catch(() => {}).then(() => runSaveWithRetry(async () => {
+        const result = await persistAnimals(user.id, animalsRef.current, {
           lastLoadedAt: lastLoadedAt.current,
           onStaleData: async () => {
             const fresh = await loadAllData(user.id);
-            lastLoadedAt.current = Date.now();
+            lastLoadedAt.current = Number(fresh.animalsUpdatedAt) || 0;
             setAnimals(fresh.animals);
+            setNotes(fresh.notes);
+            setPastures(fresh.pastures);
+            setPastureBaleCounts(fresh.pastureBaleCounts && typeof fresh.pastureBaleCounts === "object" ? fresh.pastureBaleCounts : {});
+            setPastureFeedLogs(fresh.pastureFeedLogs);
+            lastHistoryAnimals.current = fresh.animals;
           },
         });
-        lastLoadedAt.current = Date.now();
+        if (result?.skipped) {
+          skipped = true;
+          return;
+        }
+        if (result?.updatedAt) lastLoadedAt.current = result.updatedAt;
         const changedAnimals = animalsNeedingHistorySnapshot(lastHistoryAnimals.current, animalsRef.current);
         if (changedAnimals.length > 0) logAnimalHistory(user.id, changedAnimals);
         lastHistoryAnimals.current = animalsRef.current;
-      });
+      }));
       animalsSaveRef.current = save.catch(() => {});
       try {
         await save;
-        finishSave(true);
+        finishSave(!skipped);
       } catch { finishSave(false); }
+    };
+    pendingFlushes.current.set("animals", run);
+    const t = setTimeout(() => {
+      pendingFlushes.current.delete("animals");
+      run();
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, animals]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
+  }, [user?.id, user?.isGuest, animals]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
@@ -588,7 +605,7 @@ export default function App() {
       } catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, gestations]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
+  }, [user?.id, user?.isGuest, gestations]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
@@ -600,7 +617,7 @@ export default function App() {
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, notes]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
+  }, [user?.id, user?.isGuest, notes]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
@@ -612,7 +629,7 @@ export default function App() {
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, offspring]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
+  }, [user?.id, user?.isGuest, offspring]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
@@ -624,7 +641,7 @@ export default function App() {
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, settings]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
+  }, [user?.id, user?.isGuest, settings]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
@@ -636,7 +653,7 @@ export default function App() {
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, feederPrograms]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
+  }, [user?.id, user?.isGuest, feederPrograms]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
@@ -648,7 +665,7 @@ export default function App() {
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, pastures, pastureBaleCounts]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
+  }, [user?.id, user?.isGuest, pastures, pastureBaleCounts]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
@@ -660,7 +677,7 @@ export default function App() {
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, pastureFeedLogs]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
+  }, [user?.id, user?.isGuest, pastureFeedLogs]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
@@ -672,7 +689,7 @@ export default function App() {
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, expenses]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
+  }, [user?.id, user?.isGuest, expenses]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
@@ -684,7 +701,7 @@ export default function App() {
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, loadSales]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
+  }, [user?.id, user?.isGuest, loadSales]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
@@ -696,7 +713,7 @@ export default function App() {
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, tasks]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
+  }, [user?.id, user?.isGuest, tasks]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
@@ -708,12 +725,12 @@ export default function App() {
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, contacts]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
+  }, [user?.id, user?.isGuest, contacts]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); }
-  }, [user, hayLots, hayLogs, hayHarvests, hayHarvestMoves, haySales]);
+  }, [user?.id, user?.isGuest, hayLots, hayLogs, hayHarvests, hayHarvestMoves, haySales]); // eslint-disable-line react-hooks/exhaustive-deps -- guest persist reads the latest user
 
   useEffect(() => {
     const warn = (event) => {
@@ -724,6 +741,26 @@ export default function App() {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [saveStatus]);
+
+  useEffect(() => {
+    const flush = () => {
+      if (!user || user.isGuest || !initialLoadDone.current) return;
+      const jobs = [...pendingFlushes.current.values()];
+      pendingFlushes.current.clear();
+      jobs.forEach(run => { run(); });
+      persistPastures(user.id, pasturesRef.current, pastureBaleCountsRef.current).catch(err => {
+        console.error("[DB] pasture flush failed:", err);
+      });
+      persistAnimals(user.id, animalsRef.current).catch(err => {
+        console.error("[DB] animal flush failed:", err);
+      });
+      persistNotes(user.id, notesRef.current).catch(err => {
+        console.error("[DB] notes flush failed:", err);
+      });
+    };
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, [user?.id, user?.isGuest]); // eslint-disable-line react-hooks/exhaustive-deps -- flush reads the latest refs; user identity changes more often than id
 
   // Mirror loadDone into the ref AFTER all persist effects run (effects fire in source order).
   // This ensures persist effects see initialLoadDone.current === false on the first post-load

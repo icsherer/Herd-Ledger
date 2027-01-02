@@ -2,6 +2,9 @@
 import { supabase } from '../supabase';
 import { DEFAULT_SETTINGS, DEFAULT_TAB_VISIBILITY } from './constants';
 import { expenseVendorPayee, mergeLegacyExpenseVendors } from './expenseVendor.js';
+import { animalRowsAreStale, maxUpdatedAt } from './animalSaveStale.js';
+
+export { animalRowsAreStale, maxUpdatedAt };
 
 // ── LOAD ──────────────────────────────────────────────────────────────────────
 
@@ -26,11 +29,14 @@ export async function loadAllData(userId) {
   const settingsRow       = data?.user_settings;
   const offspringRawData  = data?.offspring;
 
-  return withRecoveredExpenseVendors(userId, buildResult({
-    animalsRows, tasksRows, gestRows, contactRows, expenseRows,
-    feederRows, salesRows, notesRows, pastureRows, feedLogRows,
-    settingsRow, offspringRawData,
-  }));
+  return withRecoveredExpenseVendors(userId, {
+    ...buildResult({
+      animalsRows, tasksRows, gestRows, contactRows, expenseRows,
+      feederRows, salesRows, notesRows, pastureRows, feedLogRows,
+      settingsRow, offspringRawData,
+    }),
+    animalsUpdatedAt: maxUpdatedAt(animalsRows),
+  });
 }
 
 async function loadAllDataFallback(userId) {
@@ -72,11 +78,14 @@ async function loadAllDataFallback(userId) {
     { data: settingsRow },
     { data: offspringRaw },
   ] = results;
-  return withRecoveredExpenseVendors(userId, buildResult({
-    animalsRows, tasksRows, gestRows, contactRows, expenseRows,
-    feederRows, salesRows, notesRows, pastureRows, feedLogRows,
-    settingsRow, offspringRawData: offspringRaw?.data,
-  }));
+  return withRecoveredExpenseVendors(userId, {
+    ...buildResult({
+      animalsRows, tasksRows, gestRows, contactRows, expenseRows,
+      feederRows, salesRows, notesRows, pastureRows, feedLogRows,
+      settingsRow, offspringRawData: offspringRaw?.data,
+    }),
+    animalsUpdatedAt: maxUpdatedAt(animalsRows),
+  });
 }
 
 async function withRecoveredExpenseVendors(userId, result) {
@@ -307,20 +316,28 @@ async function syncRows(table, userId, rows, idField = 'id', softDelete = false)
 
 export async function persistAnimals(userId, animals, { onStaleData, lastLoadedAt } = {}) {
   if (onStaleData != null && lastLoadedAt != null) {
-    const { data: newest } = await supabase
+    const { data: newest, error: newestErr } = await supabase
       .from('animals')
       .select('updated_at')
       .eq('user_id', userId)
       .order('updated_at', { ascending: false })
       .limit(1)
       .maybeSingle();
-    if (newest?.updated_at && new Date(newest.updated_at).getTime() > lastLoadedAt) {
+    if (newestErr) {
+      console.error('[DB] persistAnimals stale check error:', newestErr);
+      throw newestErr;
+    }
+    // Compare against the updated_at we last loaded or wrote. Comparing with
+    // Date.now() treated this tab's own save as an external change, skipped the
+    // write, and reloaded the previous animal rows.
+    if (animalRowsAreStale(newest?.updated_at, lastLoadedAt)) {
       console.warn('[DB] persistAnimals: external change detected — skipping save, reloading');
-      onStaleData();
-      return;
+      await onStaleData();
+      return { skipped: true };
     }
   }
 
+  const writtenAt = new Date().toISOString();
   const rows = animals.map(a => {
     const { id, name, tag, species, breed, sex, dob, notes, ...rest } = a;
     // Strip photo from extra_data — too large to upsert on every save
@@ -330,11 +347,12 @@ export async function persistAnimals(userId, animals, { onStaleData, lastLoadedA
       species: species ?? null, breed: breed ?? null, sex: sex ?? null,
       dob: dob || null, notes: notes ?? null,
       extra_data: Object.keys(restNoPhoto).length > 0 ? restNoPhoto : null,
-      updated_at: new Date().toISOString(),
+      updated_at: writtenAt,
       deleted_at: null,
     };
   });
   await syncRows('animals', userId, rows, 'id', true);
+  return { skipped: false, updatedAt: new Date(writtenAt).getTime() };
 }
 
 export async function logAnimalHistory(userId, animals) {

@@ -3,6 +3,7 @@ import {
   isValidDate,
   todayLocalISODate,
   fixBreedingDueTwoDigitYear,
+  dateInputValue,
   DATE_WARN_INVALID,
   DATE_WARN_FUTURE_BIRTH,
 } from "../lib/dateUtils.js";
@@ -11,27 +12,28 @@ export default function DateInputWithValidation({
   label,
   value,
   onValueChange,
+  onChange,
   breedingDueTwoDigitYear,
   birthDate,
   style,
   ...rest
 }) {
-  const raw = value ?? "";
-  const t = String(raw).trim();
-  const invalid = t && !isValidDate(raw);
-  const futureBirth = Boolean(birthDate && t && isValidDate(raw) && t > todayLocalISODate());
+  const inputValue = dateInputValue(value);
+  const invalid = value != null && value !== "" && !isValidDate(value);
+  const futureBirth = Boolean(birthDate && inputValue && inputValue > todayLocalISODate());
+  const notify = typeof onValueChange === "function" ? onValueChange : onChange;
   return (
     <div style={{ width: "100%", maxWidth: "100%", boxSizing: "border-box", ...style }}>
       <Input
         label={label}
         type="date"
-        value={value ?? ""}
+        {...rest}
+        value={inputValue}
         onChange={e => {
           let v = e.target.value;
           if (breedingDueTwoDigitYear) v = fixBreedingDueTwoDigitYear(v);
-          onValueChange(v);
+          if (typeof notify === "function") notify(v);
         }}
-        {...rest}
       />
       {(invalid || futureBirth) && (
         <div style={{ fontSize: "12px", color: "#c0392b", marginTop: "4px" }}>

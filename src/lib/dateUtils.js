@@ -15,16 +15,31 @@ export function parseISODateYMD(dateStr) {
 }
 
 export function isValidDate(dateStr) {
-  const t = String(dateStr || "").trim();
+  if (dateStr == null || dateStr === "") return true;
+  if (typeof dateStr !== "string") return false;
+  const t = dateStr.trim();
   if (!t) return true;
   return parseISODateYMD(t) != null;
 }
 
 /** Returns trimmed valid YYYY-MM-DD, or "" if invalid. Empty input → "". */
 export function sanitizeDate(dateStr) {
-  const t = String(dateStr || "").trim();
+  if (typeof dateStr !== "string") return "";
+  const t = dateStr.trim();
   if (!t) return "";
   return parseISODateYMD(t) || "";
+}
+
+/**
+ * Value safe to put on <input type="date">.
+ * Keep any yyyy-MM-dd string, including a year still being typed (0002-12-01).
+ * Objects and other non-dates become "" so the control never receives "[object Object]".
+ */
+export function dateInputValue(value) {
+  if (typeof value !== "string") return "";
+  const t = value.trim();
+  if (!t) return "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : "";
 }
 
 export function todayLocalISODate() {

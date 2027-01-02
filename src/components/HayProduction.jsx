@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Card, Btn, Input, Select, Textarea, SectionTitle } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
-import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
+import { sanitizeDate, todayLocalISODate, DATE_WARN_INVALID } from "../lib/dateUtils.js";
 import { formatCompactDollar } from "../lib/helpers.js";
 import {
   deleteHayHarvest,
@@ -57,6 +57,10 @@ export default function HayProduction({
   }
 
   async function handleSaveHarvest() {
+    if (!sanitizeDate(form.harvestDate)) {
+      window.alert(DATE_WARN_INVALID);
+      return;
+    }
     const record = buildHarvestRecord(form, { id: editingId || crypto.randomUUID(), sanitizeDate });
     if (!record) return;
     if (editingId) {
@@ -167,8 +171,12 @@ export default function HayProduction({
     const totals = harvestTotals(harvest, hayHarvestMoves, haySales);
     const available = totals.remaining + (existing ? Number(existing.quantity) || 0 : 0);
     const qty = Number(action?.quantity);
-    const saleDate = sanitizeDate(action?.saleDate) || today;
+    const saleDate = sanitizeDate(action?.saleDate);
     const buyerName = String(action?.buyerName || "").trim();
+    if (!saleDate) {
+      window.alert(DATE_WARN_INVALID);
+      return;
+    }
     if (!qty || qty <= 0 || qty > available || !buyerName) return;
     const price = action?.pricePerBale === "" || action?.pricePerBale == null ? null : Number(action.pricePerBale);
     const total = saleTotal(qty, price == null ? "" : price, action?.totalAmount ?? "");
@@ -254,7 +262,7 @@ export default function HayProduction({
               {(pastures || []).map(name => <option key={name} value={name}>{name}</option>)}
             </Select>
             <Input label="Field name" value={form.fieldName} onChange={e => setForm(f => ({ ...f, fieldName: e.target.value }))} placeholder="Pasture or field" />
-            <DateInputWithValidation label="Harvest date" value={form.harvestDate} onChange={val => setForm(f => ({ ...f, harvestDate: val }))} />
+            <DateInputWithValidation label="Harvest date" value={form.harvestDate} onValueChange={val => setForm(f => ({ ...f, harvestDate: val }))} />
             <Input label="Cutting number (optional)" value={form.cuttingNumber} onChange={e => setForm(f => ({ ...f, cuttingNumber: e.target.value }))} />
             <Input label="Bales produced" type="number" min="1" value={form.balesProduced} onChange={e => setForm(f => ({ ...f, balesProduced: e.target.value }))} />
             <Select label="Hay type" value={form.hayType} onChange={e => setForm(f => ({ ...f, hayType: e.target.value }))}>
@@ -330,7 +338,7 @@ export default function HayProduction({
                   return { ...a, quantity, totalAmount };
                 })} />
                 <Input label="Buyer name" value={acting.buyerName} onChange={e => setAction(a => ({ ...a, buyerName: e.target.value }))} />
-                <DateInputWithValidation label="Sale date" value={acting.saleDate} onChange={val => setAction(a => ({ ...a, saleDate: val }))} />
+                <DateInputWithValidation label="Sale date" value={acting.saleDate} onValueChange={val => setAction(a => ({ ...a, saleDate: val }))} />
                 <Input label="Price per bale (optional)" type="number" min="0" step="0.01" value={acting.pricePerBale} onChange={e => setAction(a => ({ ...a, pricePerBale: e.target.value, totalAmount: String(saleTotal(a.quantity, e.target.value, "") ?? "") }))} />
                 <Input label="Total (editable)" type="number" min="0" step="0.01" value={acting.totalAmount} onChange={e => setAction(a => ({ ...a, totalAmount: e.target.value }))} />
                 <div style={{ display: "flex", gap: 8 }}>

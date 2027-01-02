@@ -21,6 +21,7 @@ import { useState, useEffect, useRef } from "react";
 import * as XLSX from "xlsx";
 import { getSexOptions, getOffspringSexOptions, getOffspringDefaultSex, getOffspringTerm, getCalculatedWeaningDate, getHealthStatus, getAnimalName, fmt, ageFromDob, getAgeInMonths, getAgeBasedSexTerm, getCanonicalPastureNames, resolvePastureName, pastureNameEq, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, getRunningWithMaleForFemale, createMovementJournalEntry, isFemale, isMale, dueDate, dueDateRangeFromSingleDate, displaySex, fmtDueRange, fmtExposure, progress, breedingDateForProgress, daysUntilDue, birthDateWithinGestationWindow, breedingDateFromDelivery, isBreedingMale, feederDaysOnFeed, estimatedWeightFromADG, getLatestWeightForAnimal, getADGDefault, getNextExpectedHeatDate, checkInbreedingByParentIds, latestBreedingForAnimal, breedingEventDate, breedingSupersededByLater } from "../lib/helpers.js";
 import { Card, Badge, Btn, Input, Select, Textarea, PastureCombo, SectionTitle } from "./ui.jsx";
+import { activePregnancyForAnimal, findGestationConflict } from "../lib/breedingSave.js";
 import ContactPicker from "./ContactPicker.jsx";
 import AnimalCostCard from "./AnimalCostCard.jsx";
 import { supabase } from "../supabase";
@@ -2509,6 +2510,13 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
       const minDays = SPECIES[a.species]?.minDays ?? totalDays;
       const maxDays = SPECIES[a.species]?.maxDays ?? totalDays;
       const { dueDateStart: dueStart, dueDateEnd: dueEnd } = dueDateRangeFromSingleDate(start, minDays, maxDays);
+      const conflict = findGestationConflict(gestations, { animalId: a.id, breedingDate: start, dueDate: dueStart });
+      if (conflict) {
+        window.alert("This cow already has a breeding with the same breeding date and due date. Edit that record instead of adding it again.");
+        return;
+      }
+      const active = activePregnancyForAnimal(gestations, a.id);
+      if (active && !window.confirm("This cow already has an active pregnancy. Save this newer breeding and let it become the current one?")) return;
       const sireDisplay = breedingForm.sireNotInHerd ? ((breedingForm.sire || "").trim() || "Unknown") : (breedingForm.sireAnimalId === "unknown" ? "Unknown" : (breedingForm.sire || undefined));
       const sireId = breedingForm.sireNotInHerd ? undefined : (breedingForm.sireAnimalId && breedingForm.sireAnimalId !== "unknown" ? breedingForm.sireAnimalId : undefined);
       const recordId = Date.now().toString();

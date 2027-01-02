@@ -209,6 +209,7 @@ function buildResult({ animalsRows, tasksRows, gestRows, contactRows, expenseRow
     id: r.id, date: r.date, species: r.species, buyerName: r.buyer_name,
     headCount: r.head_count != null ? Number(r.head_count) : undefined,
     priceType: r.price_type,
+    type: r.price_type === "flat" ? "flat" : undefined,
     totalAmount: r.total_amount != null ? Number(r.total_amount) : undefined,
     animalIds: r.animal_ids ?? [],
     averageWeight: r.average_weight != null ? Number(r.average_weight) : null,
@@ -456,7 +457,7 @@ export async function persistLoadSales(userId, loadSales) {
   const rows = loadSales.map(s => ({
     id: s.id, user_id: userId, date: s.date || null, species: s.species ?? null,
     buyer_name: s.buyerName ?? null, head_count: s.headCount ?? null,
-    price_type: s.priceType ?? null, total_amount: s.totalAmount ?? null,
+    price_type: s.type === "flat" ? "flat" : (s.priceType ?? null), total_amount: s.totalAmount ?? null,
     animal_ids: s.animalIds ?? [],
     average_weight: s.averageWeight ?? null,
     price_value: s.priceValue ?? null,

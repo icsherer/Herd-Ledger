@@ -9,6 +9,7 @@ import {
 } from "../lib/scheduleFExport.js";
 import { SPECIES } from "../lib/constants.js";
 import { sanitizeDate, todayLocalISODate, localISODateFromDate } from "../lib/dateUtils.js";
+import { flatSaleAmountError, haySalesIncome, isFlatSale } from "../lib/flatSales.js";
 import { Card, Btn, Input, Select, SectionTitle, Textarea } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 import BillOfSaleModal from "./BillOfSaleModal.jsx";
@@ -42,6 +43,7 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ha
   const [selectedLoadAnimalIds, setSelectedLoadAnimalIds] = useState([]);
   const [saleEditForm, setSaleEditForm] = useState(emptySaleEditForm);
   const [showFlatSaleModal, setShowFlatSaleModal] = useState(false);
+  const [editingFlatSaleId, setEditingFlatSaleId] = useState(null);
   const [flatSaleForm, setFlatSaleForm] = useState({
     date: todayLocalISODate(),
     species: "Cattle",
@@ -153,7 +155,8 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ha
       .reduce((s, a) => s + (Number(a.sale?.pricePerHead) || 0), 0)
     + (loadSales || [])
       .filter(l => !taxYearStr || l.date?.startsWith(taxYearStr))
-      .reduce((s, l) => s + (Number(l.totalAmount) || 0), 0);
+      .reduce((s, l) => s + (Number(l.totalAmount) || 0), 0)
+    + haySalesIncome(haySales, taxYearStr);
   const taxPurchasesTotal = (animals || [])
     .filter(a => a.acquisitionType === "Purchased" && (Number(a.purchasePrice) || 0) > 0)
     .filter(a => !taxYearStr || (a.purchaseDate && a.purchaseDate.startsWith(taxYearStr)))
@@ -205,17 +208,27 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ha
     const headCount = parseInt(flatSaleForm.headCount, 10);
     if (!flatSaleForm.date || !Number.isFinite(headCount) || headCount < 1) return;
     const total = flatSaleForm.totalAmount.trim() ? parseFloat(flatSaleForm.totalAmount) : null;
-    setLoadSales(prev => [...(prev || []), {
-      id: Date.now().toString(),
+    const amountError = flatSaleAmountError(flatSaleForm.totalAmount.trim() ? flatSaleForm.totalAmount : null);
+    if (amountError) {
+      window.alert(amountError);
+      return;
+    }
+    const record = {
+      id: editingFlatSaleId || Date.now().toString(),
       type: "flat",
+      priceType: "flat",
       date: sanitizeDate(flatSaleForm.date) || undefined,
       species: flatSaleForm.species || undefined,
       headCount,
       totalAmount: total ?? undefined,
       buyerName: flatSaleForm.buyerName.trim() || undefined,
       notes: flatSaleForm.notes.trim() || undefined,
-    }]);
+    };
+    setLoadSales(prev => editingFlatSaleId
+      ? (prev || []).map(sale => sale.id === editingFlatSaleId ? { ...sale, ...record } : sale)
+      : [...(prev || []), record]);
     setFlatSaleForm({ date: todayLocalISODate(), species: "Cattle", headCount: "", totalAmount: "", buyerName: "", notes: "" });
+    setEditingFlatSaleId(null);
     setShowFlatSaleModal(false);
   }
 
@@ -318,8 +331,8 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ha
 
   const displaySoldAnimals = filterActive ? filteredSoldAnimals : soldAnimals;
   const displayLoadSales = filterActive ? filteredLoadSales : loadSalesSorted;
-  const displayGroupLoadSales = displayLoadSales.filter(l => l.type !== "flat");
-  const displayFlatSales = displayLoadSales.filter(l => l.type === "flat");
+  const displayGroupLoadSales = displayLoadSales.filter(l => !isFlatSale(l));
+  const displayFlatSales = displayLoadSales.filter(l => isFlatSale(l));
 
   const monthYearOptions = (() => {
     const seen = new Set();
@@ -357,10 +370,10 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ha
     .filter(a => a.sale?.dateSold?.startsWith(plStr))
     .reduce((s, a) => s + (Number(a.sale?.pricePerHead) || 0), 0);
   const plGroupLoadSalesAmt = (loadSales || [])
-    .filter(l => l.date?.startsWith(plStr) && l.type !== "flat")
+    .filter(l => l.date?.startsWith(plStr) && !isFlatSale(l))
     .reduce((s, l) => s + (Number(l.totalAmount) || 0), 0);
   const plFlatSalesAmt = (loadSales || [])
-    .filter(l => l.date?.startsWith(plStr) && l.type === "flat")
+    .filter(l => l.date?.startsWith(plStr) && isFlatSale(l))
     .reduce((s, l) => s + (Number(l.totalAmount) || 0), 0);
   const plHaySalesAmt = (haySales || [])
     .filter(s => s.saleDate?.startsWith(plStr))
@@ -608,7 +621,7 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ha
       {showFlatSaleModal && (
         <div className="hl-modal-overlay" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }} onClick={() => setShowFlatSaleModal(false)}>
           <Card style={{ maxWidth: "480px", width: "100%", margin: "20px", padding: "24px", borderLeft: "4px solid var(--brass)" }} onClick={e => e.stopPropagation()}>
-            <div style={{ fontFamily: "'Playfair Display'", fontSize: "18px", fontWeight: 600, marginBottom: "16px" }}>Record Flat Sale</div>
+            <div style={{ fontFamily: "'Playfair Display'", fontSize: "18px", fontWeight: 600, marginBottom: "16px" }}>{editingFlatSaleId ? "Edit Flat Sale" : "Record Flat Sale"}</div>
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               <DateInputWithValidation label="Date *" value={flatSaleForm.date} onValueChange={v => setFlatSaleForm(p => ({ ...p, date: v }))} />
               <Select label="Species" value={flatSaleForm.species} onChange={e => setFlatSaleForm(p => ({ ...p, species: e.target.value }))}>
@@ -621,7 +634,7 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ha
             </div>
             <div style={{ display: "flex", gap: "10px", marginTop: "18px" }}>
               <Btn onClick={saveFlatSale} disabled={!flatSaleForm.date || !flatSaleForm.headCount || parseInt(flatSaleForm.headCount, 10) < 1}>Save</Btn>
-              <Btn variant="secondary" onClick={() => setShowFlatSaleModal(false)}>Cancel</Btn>
+              <Btn variant="secondary" onClick={() => { setShowFlatSaleModal(false); setEditingFlatSaleId(null); }}>Cancel</Btn>
             </div>
           </Card>
         </div>
@@ -1071,7 +1084,19 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ha
                     <td style={{ padding: "10px 12px" }}>{l.headCount ?? "—"}</td>
                     <td style={{ padding: "10px 12px", textAlign: "right", fontWeight: 600 }}>${(Number(l.totalAmount) || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}</td>
                     <td style={{ padding: "10px 12px" }}>{l.buyerName || "—"}</td>
-                    <td style={{ padding: "8px" }}>
+                    <td style={{ padding: "8px", whiteSpace: "nowrap" }}>
+                      <button type="button" onClick={() => {
+                        setEditingFlatSaleId(l.id);
+                        setFlatSaleForm({
+                          date: l.date || todayLocalISODate(),
+                          species: l.species || "Cattle",
+                          headCount: l.headCount != null ? String(l.headCount) : "",
+                          totalAmount: l.totalAmount != null ? String(l.totalAmount) : "",
+                          buyerName: l.buyerName || "",
+                          notes: l.notes || "",
+                        });
+                        setShowFlatSaleModal(true);
+                      }} style={{ background: "none", border: "none", color: "var(--green)", cursor: "pointer", fontSize: "12px", fontWeight: 600, marginRight: "6px" }}>Edit</button>
                       <button type="button" onClick={() => removeLoadSale(l.id)} style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: "18px", lineHeight: 1 }} aria-label="Remove">×</button>
                     </td>
                   </tr>

@@ -256,7 +256,7 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
     const { dueDateStart, dueDateEnd } = dueDateRangeFromSingleDate(start, minDays, maxDays);
     const conflict = findGestationConflict(gestationsList, { animalId: form.animalId, breedingDate: start });
     if (conflict) {
-      window.alert("This cow already has a breeding with the same breeding date and due date. Edit that record instead of adding it again.");
+      window.alert("This cow already has a breeding on that date. Edit that record instead of adding it again.");
       return;
     }
     const active = activePregnancyForAnimal(gestationsList, form.animalId);

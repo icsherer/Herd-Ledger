@@ -1,5 +1,5 @@
 import { TIPS, SPECIES, DEFAULT_TAB_VISIBILITY, PASTURE_SPECIES } from "../lib/constants.js";
-import { getExpectedWeaningDate, getAnimalName, daysUntilDue, fmtDueRange, formatGestationDaysRemaining, progress, breedingDateForProgress, formatCompactDollar, getNextExpectedHeatDate, isFemale } from "../lib/helpers.js";
+import { getExpectedWeaningDate, getAnimalName, daysUntilDue, fmtDueRange, formatGestationDaysRemaining, progress, breedingDateForProgress, formatCompactDollar, getNextExpectedHeatDate, isFemale, currentBreedingGestations, latestBreedingForAnimal, breedingEventDate } from "../lib/helpers.js";
 import { Card, Badge, ProgressBar } from "./ui.jsx";
 import { todayLocalISODate, localISODatePlusDays } from "../lib/dateUtils.js";
 
@@ -21,8 +21,7 @@ export default function Dashboard({ animals, gestations, moon, season, setTab, s
   const cullCount = (animals || []).filter(a => a.cull && !a.deceased && !a.butchered && !a.sale).length;
   const speciesCounts = activeAnimals.reduce((acc, a) => { acc[a.species] = (acc[a.species] || 0) + 1; return acc; }, {});
   const gestationsList = Array.isArray(gestations) ? gestations : [];
-  const activeGestations = gestationsList.filter(g => {
-    if (g.status === "Delivered") return false;
+  const activeGestations = currentBreedingGestations(gestationsList).filter(g => {
     const a = (animals || []).find(x => x.id === g.animalId);
     if (!a) return false;
     const isSold = a.sale && a.sale.dateSold;
@@ -58,7 +57,8 @@ export default function Dashboard({ animals, gestations, moon, season, setTab, s
   const heatDueNext7 = (activeAnimals || []).filter(a => {
     if (!isFemale(a)) return false;
     if (activeGestationAnimalIds.has(a.id)) return false;
-    const next = getNextExpectedHeatDate(a);
+    const latestBreeding = latestBreedingForAnimal(gestationsList, a.id);
+    const next = getNextExpectedHeatDate(a, latestBreeding ? breedingEventDate(latestBreeding) : null);
     return next && next >= todayStrDash && next <= todayPlus7Str;
   });
 

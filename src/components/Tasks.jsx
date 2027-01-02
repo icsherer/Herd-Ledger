@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { TASK_CATEGORIES, TASK_PRIORITIES, RECURRING_OPTIONS } from "../lib/constants.js";
-import { fmt, getAnimalName, daysUntil, daysUntilDue, fmtDueRange, getCanonicalPastureNames } from "../lib/helpers.js";
+import { fmt, getAnimalName, daysUntil, daysUntilDue, fmtDueRange, getCanonicalPastureNames, currentBreedingGestations } from "../lib/helpers.js";
 import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
 import { Card, Btn, Input, Select, SectionTitle, Textarea, Badge } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
@@ -121,7 +121,7 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
   const overdueTasks = allTasks.filter(t => t.dueDate && t.dueDate < todayStr);
   const upcomingTasks = allTasks.filter(t => t.dueDate && t.dueDate > todayStr).sort((a, b) => (a.dueDate || "").localeCompare(b.dueDate || ""));
 
-  const activeGestations = (gestations || []).filter(g => g.status !== "Delivered");
+  const activeGestations = currentBreedingGestations(gestations);
   const gestationTaskItems = activeGestations.map(g => {
     const animal = (animals || []).find(a => a.id === g.animalId);
     const dueD = daysUntilDue(g);

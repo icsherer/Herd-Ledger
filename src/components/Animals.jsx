@@ -19,7 +19,7 @@ import {
 } from "../lib/constants.js";
 import { useState, useEffect, useRef } from "react";
 import * as XLSX from "xlsx";
-import { getSexOptions, getOffspringSexOptions, getOffspringDefaultSex, getOffspringTerm, getCalculatedWeaningDate, getHealthStatus, getAnimalName, fmt, ageFromDob, getAgeInMonths, getAgeBasedSexTerm, getCanonicalPastureNames, resolvePastureName, pastureNameEq, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, getRunningWithMaleForFemale, createMovementJournalEntry, isFemale, isMale, dueDate, dueDateRangeFromSingleDate, displaySex, fmtDueRange, fmtExposure, progress, breedingDateForProgress, daysUntilDue, birthDateWithinGestationWindow, breedingDateFromDelivery, isBreedingMale, feederDaysOnFeed, estimatedWeightFromADG, getLatestWeightForAnimal, getADGDefault, getNextExpectedHeatDate, checkInbreedingByParentIds } from "../lib/helpers.js";
+import { getSexOptions, getOffspringSexOptions, getOffspringDefaultSex, getOffspringTerm, getCalculatedWeaningDate, getHealthStatus, getAnimalName, fmt, ageFromDob, getAgeInMonths, getAgeBasedSexTerm, getCanonicalPastureNames, resolvePastureName, pastureNameEq, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, getRunningWithMaleForFemale, createMovementJournalEntry, isFemale, isMale, dueDate, dueDateRangeFromSingleDate, displaySex, fmtDueRange, fmtExposure, progress, breedingDateForProgress, daysUntilDue, birthDateWithinGestationWindow, breedingDateFromDelivery, isBreedingMale, feederDaysOnFeed, estimatedWeightFromADG, getLatestWeightForAnimal, getADGDefault, getNextExpectedHeatDate, checkInbreedingByParentIds, latestBreedingForAnimal, breedingEventDate, breedingSupersededByLater } from "../lib/helpers.js";
 import { Card, Badge, Btn, Input, Select, Textarea, PastureCombo, SectionTitle } from "./ui.jsx";
 import ContactPicker from "./ContactPicker.jsx";
 import AnimalCostCard from "./AnimalCostCard.jsx";
@@ -1330,7 +1330,8 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
   const animalIdToIndex = new Map((animals || []).map((a, i) => [a.id, i]));
 
   function hasActiveGestation(animalId) {
-    return (gestations || []).some(g => g.animalId === animalId && g.status !== "Delivered");
+    const latest = latestBreedingForAnimal(gestations, animalId);
+    return Boolean(latest && latest.status !== "Delivered");
   }
 
   useEffect(() => {
@@ -1405,7 +1406,8 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
     (filterHeatDue ? (animals || []) : []).filter(a => {
       if (!isFemale(a)) return false;
       if (hasActiveGestation(a.id)) return false;
-      const next = getNextExpectedHeatDate(a);
+      const latestBreeding = latestBreedingForAnimal(gestations, a.id);
+      const next = getNextExpectedHeatDate(a, latestBreeding ? breedingEventDate(latestBreeding) : null);
       return next && next >= todayStrForHeat && next <= todayPlus7ForHeat;
     }).map(a => a.id)
   );
@@ -2636,7 +2638,8 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
 
     const breedingSireOptions = getSireDropdownMalesForSpecies(animals, a.species);
     const heatCyclesSorted = [...(a.heatCycles || [])].sort((x, y) => (y.observedDate || "").localeCompare(x.observedDate || ""));
-    const nextExpectedHeat = getNextExpectedHeatDate(a);
+    const latestBreedingForHeat = latestBreedingForAnimal(gestations, a.id);
+    const nextExpectedHeat = getNextExpectedHeatDate(a, latestBreedingForHeat ? breedingEventDate(latestBreedingForHeat) : null);
     const gestationsForLinking = (gestations || []).filter(g => g.animalId === a.id);
     const heatDaysSince = (idx) => {
       if (idx >= heatCyclesSorted.length - 1) return null;
@@ -4077,7 +4080,8 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                       Breeding
                     </div>
                     {(() => {
-                      const activeBreedings = (gestations || []).filter(g => g.animalId === a.id && g.status !== "Delivered");
+                      const latestBreeding = latestBreedingForAnimal(gestations, a.id);
+                      const activeBreedings = latestBreeding && latestBreeding.status !== "Delivered" ? [latestBreeding] : [];
                       return activeBreedings.length > 0 ? (
                         <div style={{ marginBottom: "16px" }}>
                           {activeBreedings.map(g => {
@@ -4110,7 +4114,10 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                     })()}
                     {a.bullExposure && (() => {
                       const exp = a.bullExposure;
-                      const hasActiveGestation = (gestations || []).some(g => g.animalId === a.id && g.status !== "Delivered");
+                      const hasActiveGestation = (() => {
+                        const latest = latestBreedingForAnimal(gestations, a.id);
+                        return Boolean(latest && latest.status !== "Delivered");
+                      })();
                       return (
                         <div style={{ padding: "12px 14px", background: "rgba(201,149,42,0.1)", borderRadius: "var(--radius)", borderLeft: "3px solid var(--brass2)", marginBottom: "12px" }}>
                           <div style={{ fontSize: "12px", fontWeight: 600, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.6px", marginBottom: "6px" }}>Bull Exposure</div>
@@ -4160,9 +4167,8 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                       setShowBreedingForm(true);
                     }}>Log Breeding</Btn>
                         {(() => {
-                          const activeGest = (gestations || [])
-                            .filter(g => g.animalId === a.id && g.status !== "Delivered")
-                            .sort((x, y) => (y.breedingDate || "").localeCompare(x.breedingDate || ""))[0];
+                          const latestBreeding = latestBreedingForAnimal(gestations, a.id);
+                          const activeGest = latestBreeding && latestBreeding.status !== "Delivered" ? latestBreeding : null;
                           if (!activeGest) return null;
                           return (
                             <Btn size="sm" variant="primary" onClick={() => {
@@ -5049,8 +5055,8 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                   return (
                     <div key={g.id} style={{ padding: "10px 0", borderBottom: "1px solid #EDE6D6" }}>
                       <div>
-                        {g.status === "Delivered" ? `Delivered ${fmt(g.deliveredAt)}` : `Active · Due ${fmtDueRange(g)}`}
-                        {g.status !== "Delivered" && <span style={{ marginLeft: "8px", fontWeight: 600, color: "var(--brass)" }}>{Math.round(prog)}%</span>}
+                        {g.status === "Delivered" ? `Delivered ${fmt(g.deliveredAt)}` : breedingSupersededByLater(g, gestations) ? "Superseded by a later breeding" : `Active · Due ${fmtDueRange(g)}`}
+                        {g.status !== "Delivered" && !breedingSupersededByLater(g, gestations) && <span style={{ marginLeft: "8px", fontWeight: 600, color: "var(--brass)" }}>{Math.round(prog)}%</span>}
                       </div>
                       <div style={{ fontSize: "13px", color: "var(--ink2)", marginTop: "2px" }}>{fmtExposure(g)} · Sire: {sireAnimal ? (
                         <button type="button" onClick={() => setViewing(sireAnimal)} style={{ background: "none", border: "none", padding: 0, color: "var(--green)", fontWeight: 600, cursor: "pointer", textDecoration: "underline", fontSize: "inherit" }}>{sireLabel}</button>
@@ -6157,7 +6163,8 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
         <Card className="hl-card-no-padding hl-animals-list-card" style={{ overflow: "hidden" }}>
           <div style={{ display: "flex", flexDirection: "column" }}>
             {sorted.map((a, idx) => {
-              const activeGest = isFemale(a) && a.species !== "Mule" ? gestations.find(g => g.animalId === a.id && g.status !== "Delivered") : null;
+              const latestBreeding = latestBreedingForAnimal(gestations, a.id);
+              const activeGest = isFemale(a) && a.species !== "Mule" && latestBreeding && latestBreeding.status !== "Delivered" ? latestBreeding : null;
               const health = getHealthStatus(a);
               const rowBg = idx % 2 === 0 ? "#fff" : "var(--cream)";
               return (
@@ -6269,7 +6276,8 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
             <div style={{ fontSize: "13px", color: "var(--muted)" }}>{a.breed || a.species} · {displaySex(a, gestations)}</div>
             {(() => { const runningWith = getRunningWithMaleForFemale(a, animals); return runningWith ? <div style={{ fontSize: "12px", color: "var(--brass2)", marginTop: "4px" }}>Running with {getAnimalName(runningWith)}</div> : null; })()}
             {isFemale(a) && a.species !== "Mule" && (() => {
-              const activeGest = gestations.find(g => g.animalId === a.id && g.status !== "Delivered");
+              const latestBreeding = latestBreedingForAnimal(gestations, a.id);
+              const activeGest = latestBreeding && latestBreeding.status !== "Delivered" ? latestBreeding : null;
               if (!activeGest) return null;
               const totalDays = activeGest.gestationDays ?? SPECIES[a.species]?.days ?? 283;
               const prog = progress(breedingDateForProgress(activeGest), totalDays);

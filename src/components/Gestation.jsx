@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { SPECIES, HEAT_CYCLE_DAYS_BY_SPECIES, HEAT_CYCLE_DAYS_DEFAULT } from "../lib/constants.js";
-import { getAnimalName, fmt, dueDate, dueDateRangeFromSingleDate, progress, fmtDueRange, fmtExposure, daysUntilDue, isOverdue, formatGestationDaysRemaining, breedingDateForProgress, getOffspringTerm, isFemale, getBreedingMalesForSpecies, getAgeBasedSexTerm, parseDateSafe } from "../lib/helpers.js";
+import { getAnimalName, fmt, dueDate, dueDateRangeFromSingleDate, progress, fmtDueRange, fmtExposure, daysUntilDue, isOverdue, formatGestationDaysRemaining, breedingDateForProgress, getOffspringTerm, isFemale, getBreedingMalesForSpecies, getAgeBasedSexTerm, parseDateSafe, currentBreedingGestations } from "../lib/helpers.js";
 import { sanitizeDate, sanitizeBirthDate, todayLocalISODate } from "../lib/dateUtils.js";
 import { Card, Btn, Input, Select, Textarea, SectionTitle, ProgressBar, Badge } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
@@ -97,7 +97,7 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
   const selectedDam = form.animalId ? animalsList.find(x => x.id === form.animalId) : null;
   const sireOptions = selectedDam ? getBreedingMalesForSpecies(animalsList, selectedDam.species) : [];
 
-  const active = useMemo(() => gestationsList.filter(g => g.status !== "Delivered" && animalsList.some(a => a.id === g.animalId)), [gestationsList, animalsList]);
+  const active = useMemo(() => currentBreedingGestations(gestationsList).filter(g => animalsList.some(a => a.id === g.animalId)), [gestationsList, animalsList]);
   const activeSorted = useMemo(() => sortActiveGestations(active, activeSort, animalsList), [active, activeSort, animalsList]);
 
   const allHeatEntries = useMemo(() => {

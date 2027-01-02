@@ -577,8 +577,8 @@ export async function loadHayInventory(userId) {
     supabase.from('hay_inventory_lots').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
     supabase.from('hay_inventory_logs').select('*').eq('user_id', userId).order('date', { ascending: false }),
   ]);
-  if (e1) console.error('[DB] hay_inventory_lots load error:', e1);
-  if (e2) console.error('[DB] hay_inventory_logs load error:', e2);
+  if (e1) throw e1;
+  if (e2) throw e2;
   return {
     hayLots: (lots || []).map(r => ({
       id: r.id, type: r.type, baleType: r.bale_type,
@@ -691,9 +691,9 @@ export async function loadHayProduction(userId) {
     supabase.from('hay_harvest_moves').select('*').eq('user_id', userId).order('moved_on', { ascending: false }),
     supabase.from('hay_sales').select('*').eq('user_id', userId).order('sale_date', { ascending: false }),
   ]);
-  if (harvests.error) console.error('[DB] hay_harvests load error:', harvests.error);
-  if (moves.error) console.error('[DB] hay_harvest_moves load error:', moves.error);
-  if (sales.error) console.error('[DB] hay_sales load error:', sales.error);
+  if (harvests.error) throw harvests.error;
+  if (moves.error) throw moves.error;
+  if (sales.error) throw sales.error;
   return {
     hayHarvests: (harvests.data || []).map(mapHarvest),
     hayHarvestMoves: (moves.data || []).map(mapHarvestMove),

@@ -695,13 +695,19 @@ export default function App() {
     loadHayInventory(user.id).then(({ hayLots: lots, hayLogs: logs }) => {
       setHayLots(lots);
       setHayLogs(logs);
-    }).catch(err => console.error('[DB] loadHayInventory failed:', err));
+    }).catch(err => {
+      console.error('[DB] loadHayInventory failed:', err);
+      setLoadError(err?.message || "Could not load hay inventory.");
+    });
     loadHayProduction(user.id).then(({ hayHarvests: harvests, hayHarvestMoves: moves, haySales: sales }) => {
       setHayHarvests(harvests);
       setHayHarvestMoves(moves);
       setHaySales(sales);
-    }).catch(err => console.error('[DB] loadHayProduction failed:', err));
-  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- hay load is keyed off user id, not the user object
+    }).catch(err => {
+      console.error('[DB] loadHayProduction failed:', err);
+      setLoadError(err?.message || "Could not load hay production.");
+    });
+  }, [user?.id, loadAttempt]); // eslint-disable-line react-hooks/exhaustive-deps -- hay load is keyed off user id and retry, not the user object
 
   useEffect(() => {
     if (!user || user.isGuest) {

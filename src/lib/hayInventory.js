@@ -27,7 +27,7 @@ export function lotToEditForm(lot) {
     weightPerBale: String(lot.weightPerBale ?? ""),
     costPerBale: lot.homeGrown ? "" : String(lot.costPerBale || ""),
     pastureId: lot.pastureId || "",
-    notes: displayHayLogNotes(lot.notes) || "",
+    notes: lot.notes || "",
     homeGrown: !!lot.homeGrown,
     cuttingNumber: lot.cuttingNumber || "",
   };
@@ -97,19 +97,6 @@ export function displayHayLogNotes(notes) {
   return text || null;
 }
 
-export function hayHarvestToken(notes) {
-  return String(notes || "").match(/^hayHarvest:\S+/)?.[0] || null;
-}
-
-export function hayHarvestIdFromNotes(notes) {
-  const match = String(notes || "").match(/^hayHarvest:(\S+)/);
-  return match ? match[1] : null;
-}
-
-export function hayLotStampFromNotes(notes) {
-  return String(notes || "").match(/hayLot:[^|\s]+\|\S+/)?.[0] || null;
-}
-
 export function hayLotStamp(type, baleType) {
   return `hayLot:${type || "Hay"}|${baleType || "square"}`;
 }
@@ -120,45 +107,11 @@ export function stampHayLotOnNotes(notes, type, baleType) {
   return text ? `${text} ${stamp}` : stamp;
 }
 
-export function preserveHayLotNotes(existingNotes, userNotes) {
-  const visible = displayHayLogNotes(userNotes) || "";
-  const harvest = hayHarvestToken(existingNotes);
-  if (harvest) return visible ? `${harvest} ${visible}` : harvest;
-  return visible || null;
-}
-
-export function preserveHayLogNotes(existingNotes, userNotes) {
-  const visible = displayHayLogNotes(userNotes) || "";
-  const feedId = hayLogPastureFeedId(existingNotes);
-  const harvest = hayHarvestToken(existingNotes);
-  const stamp = hayLotStampFromNotes(existingNotes);
-  let text = visible;
-  if (feedId) text = pastureFeedHayLogNote(feedId, visible);
-  else if (harvest) text = visible ? `${harvest} ${visible}` : harvest;
-  if (stamp) text = text ? `${text} ${stamp}` : stamp;
-  return text || null;
-}
-
-export function inventoryBaleTypeFromHarvest(baleType) {
-  if (!baleType) return undefined;
-  return baleType === "Round" || baleType === "round" ? "round" : "square";
-}
-
-export function baleTypeFromLog(log, lotsById, harvestsById) {
+export function baleTypeFromLog(log, lotsById) {
   const lot = log?.lotId ? lotsById?.get(log.lotId) : null;
   if (lot?.baleType) return lot.baleType;
-  const stampType = hayLotStampFromNotes(log?.notes)?.split("|")[1];
-  if (stampType) return stampType;
-  const harvestId = hayHarvestIdFromNotes(log?.notes);
-  const harvest = harvestId && harvestsById ? harvestsById.get(harvestId) : null;
-  return inventoryBaleTypeFromHarvest(harvest?.baleType);
-}
-
-export function syncLotNotesToDeliveryLogs(hayLogs, lotId, lotNotes) {
-  return (hayLogs || []).map(log => {
-    if (log.lotId !== lotId || log.action !== "delivery") return log;
-    return { ...log, notes: preserveHayLogNotes(log.notes, lotNotes) };
-  });
+  const match = String(log?.notes || "").match(/hayLot:[^|\s]+\|(\S+)/);
+  return match ? match[1] : undefined;
 }
 
 export function hayUsageQuantityError(quantity, available) {
@@ -224,9 +177,8 @@ function shiftISODate(iso, days) {
  * each counted once. Linked usage logs are skipped when the pasture feeding
  * itself is counted, and count-baseline markers and count adjustments are ignored.
  */
-export function hayUsedTotals({ hayLots, hayLogs, pastureFeedLogs, hayHarvests, fromDate, toDate, year }) {
+export function hayUsedTotals({ hayLots, hayLogs, pastureFeedLogs, fromDate, toDate, year }) {
   const lotsById = new Map((hayLots || []).map(lot => [lot.id, lot]));
-  const harvestsById = new Map((hayHarvests || []).map(harvest => [harvest.id, harvest]));
   const used = { round: 0, square: 0, other: 0 };
   const feeds = flattenPastureFeedLogs(pastureFeedLogs).filter(entry => isHayFeedType(entry.feedType));
   const countedFeedIds = new Set();
@@ -239,7 +191,7 @@ export function hayUsedTotals({ hayLots, hayLogs, pastureFeedLogs, hayHarvests, 
       .filter(log => log.action === "usage" && !isCountBaselineLog(log) && (Number(log.quantity) || 0) > 0);
     if (linked.length > 0) {
       for (const log of linked) {
-        addBaleQty(used, baleTypeFromLog(log, lotsById, harvestsById), log.quantity);
+        addBaleQty(used, baleTypeFromLog(log, lotsById), log.quantity);
       }
     } else {
       addBaleQty(used, resolveBaleTypeForFeed(entry.feedType, hayLots), entry.quantity);
@@ -252,7 +204,7 @@ export function hayUsedTotals({ hayLots, hayLogs, pastureFeedLogs, hayHarvests, 
     if (!inWindow(log.date)) continue;
     const feedId = hayLogPastureFeedId(log.notes);
     if (feedId && countedFeedIds.has(feedId)) continue;
-    addBaleQty(used, baleTypeFromLog(log, lotsById, harvestsById), log.quantity);
+    addBaleQty(used, baleTypeFromLog(log, lotsById), log.quantity);
   }
 
   return {
@@ -267,18 +219,17 @@ export function hayUsedTotals({ hayLots, hayLogs, pastureFeedLogs, hayHarvests, 
  * Yearly delivered comes from delivery logs. Yearly used uses the same
  * once-only counting as the daily rate.
  */
-export function hayYearlyTotals({ hayLots, hayLogs, pastureFeedLogs, hayHarvests, year }) {
+export function hayYearlyTotals({ hayLots, hayLogs, pastureFeedLogs, year }) {
   const selectedYear = String(year || "");
   const lotsById = new Map((hayLots || []).map(lot => [lot.id, lot]));
-  const harvestsById = new Map((hayHarvests || []).map(harvest => [harvest.id, harvest]));
   const delivered = { round: 0, square: 0, other: 0 };
 
   for (const log of hayLogs || []) {
     if (log.action !== "delivery" || yearOf(log.date) !== selectedYear) continue;
-    addBaleQty(delivered, baleTypeFromLog(log, lotsById, harvestsById), log.quantity);
+    addBaleQty(delivered, baleTypeFromLog(log, lotsById), log.quantity);
   }
 
-  const used = hayUsedTotals({ hayLots, hayLogs, pastureFeedLogs, hayHarvests, year: selectedYear });
+  const used = hayUsedTotals({ hayLots, hayLogs, pastureFeedLogs, year: selectedYear });
   return {
     deliveredRound: delivered.round,
     deliveredSquare: delivered.square,
@@ -289,13 +240,13 @@ export function hayYearlyTotals({ hayLots, hayLogs, pastureFeedLogs, hayHarvests
 }
 
 /** Last 7 calendar days, including today. Rate is total bales fed divided by 7, to 1 decimal. */
-export function hayDailyRateFromHistory({ hayLots, hayLogs, pastureFeedLogs, hayHarvests, today }) {
+export function hayDailyRateFromHistory({ hayLots, hayLogs, pastureFeedLogs, today }) {
   const toDate = String(today || "");
   const fromDate = shiftISODate(toDate, -6);
   if (!fromDate || !toDate) {
     return { fromDate: null, toDate: null, balesFed: 0, rate: null, usedRound: 0, usedSquare: 0, usedOther: 0 };
   }
-  const used = hayUsedTotals({ hayLots, hayLogs, pastureFeedLogs, hayHarvests, fromDate, toDate });
+  const used = hayUsedTotals({ hayLots, hayLogs, pastureFeedLogs, fromDate, toDate });
   const balesFed = used.usedTotal;
   const rate = balesFed > 0 ? Math.round((balesFed / 7) * 10) / 10 : null;
   return { fromDate, toDate, balesFed, rate, ...used };
@@ -325,7 +276,7 @@ export function lotFromEditForm(existingLot, editForm) {
     weightPerBale: Number(editForm.weightPerBale) || BALE_DEFAULTS[editForm.baleType] || 50,
     costPerBale: homeGrown ? 0 : (Number(editForm.costPerBale) || 0),
     pastureId: editForm.pastureId || null,
-    notes: preserveHayLotNotes(existingLot.notes, editForm.notes),
+    notes: editForm.notes || null,
     homeGrown,
     cuttingNumber: homeGrown && cutting ? cutting : null,
   };
@@ -367,11 +318,13 @@ export function applyHayLogEdit({ lot, log, form, sanitizeDate }) {
     quantity: appliedQty,
     date: dateSan,
     pastureId: form.pastureId || null,
-    notes: preserveHayLogNotes(log.notes, form.notes),
+    notes: form.notes || null,
   };
 
   if (nextLot && log.action === "delivery") {
-    nextLot = { ...nextLot, notes: preserveHayLotNotes(lot?.notes || log.notes, form.notes) };
+    const prefix = String(lot?.notes || "").match(/^hayHarvest:\S+/)?.[0];
+    const text = String(form.notes || "").trim();
+    nextLot = { ...nextLot, notes: prefix ? `${prefix}${text ? ` ${text}` : ""}` : (text || null) };
   }
 
   return { lot: nextLot, log: nextLog };

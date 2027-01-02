@@ -248,7 +248,10 @@ export function formatCompactDollar(n) {
 
 export function getCanonicalPastureNames(animals, pastures) {
   const byLower = new Map();
-  [...(pastures || []), ...(animals || []).flatMap(a => (a.movements || []).map(m => m.pastureName)).filter(Boolean)].forEach(n => {
+  // Only the current assignment can introduce a pasture that is missing from
+  // the saved list. Historical movement names must not bring a deleted pasture back.
+  const currentNames = (animals || []).map(a => a.movements?.[0]?.pastureName).filter(Boolean);
+  [...(pastures || []), ...currentNames].forEach(n => {
     const key = (n || "").trim().toLowerCase();
     if (key && !byLower.has(key)) byLower.set(key, (n || "").trim());
   });

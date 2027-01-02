@@ -19,7 +19,7 @@ import {
 } from "../lib/constants.js";
 import { useState, useEffect, useRef } from "react";
 import * as XLSX from "xlsx";
-import { getSexOptions, getOffspringSexOptions, getOffspringDefaultSex, getOffspringTerm, getCalculatedWeaningDate, getHealthStatus, getAnimalName, fmt, ageFromDob, getAgeInMonths, getAgeBasedSexTerm, getCanonicalPastureNames, resolvePastureName, pastureNameEq, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, getRunningWithMaleForFemale, createMovementJournalEntry, pastureMoveError, leaveCurrentPasture, isFemale, isMale, dueDate, dueDateRangeFromSingleDate, displaySex, fmtDueRange, fmtExposure, progress, breedingDateForProgress, daysUntilDue, breedingDateFromDelivery, isBreedingMale, feederDaysOnFeed, estimatedWeightFromADG, getLatestWeightForAnimal, getADGDefault, getNextExpectedHeatDate, checkInbreedingByParentIds, latestBreedingForAnimal, breedingEventDate, breedingSupersededByLater } from "../lib/helpers.js";
+import { getSexOptions, getOffspringSexOptions, getOffspringDefaultSex, getOffspringTerm, getCalculatedWeaningDate, getHealthStatus, getAnimalName, fmt, ageFromDob, getAgeInMonths, getAgeBasedSexTerm, getCanonicalPastureNames, resolvePastureName, pastureNameEq, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, getRunningWithMaleForFemale, createMovementJournalEntry, pastureMoveError, leaveCurrentPasture, isFemale, isMale, dueDate, dueDateRangeFromSingleDate, displaySex, fmtDueRange, fmtExposure, progress, breedingDateForProgress, daysUntilDue, breedingDateFromDelivery, isBreedingMale, feederDaysOnFeed, estimatedWeightFromADG, getLatestWeightForAnimal, getADGDefault, getNextExpectedHeatDate, checkInbreedingByParentIds, latestBreedingForAnimal, breedingEventDate, breedingSupersededByLater, weightSpanDays, fertilitySummaryForDam } from "../lib/helpers.js";
 import { Card, Badge, Btn, Input, Select, Textarea, PastureCombo, SectionTitle } from "./ui.jsx";
 import { activePregnancyForAnimal, findGestationConflict } from "../lib/breedingSave.js";
 import { animalNameError, birthDateError } from "../lib/animalValidation.js";
@@ -2318,9 +2318,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
     const weightsSorted = [...(a.weights || [])].sort((x, y) => (x.date || "").localeCompare(y.date || ""));
     const firstWeight = weightsSorted[0];
     const lastWeight = weightsSorted[weightsSorted.length - 1];
-    const daysBetween = firstWeight && lastWeight && firstWeight !== lastWeight && firstWeight.date && lastWeight.date
-      ? Math.max(1, (new Date(lastWeight.date) - new Date(firstWeight.date)) / 86400000)
-      : 0;
+    const daysBetween = weightSpanDays(a.weights);
     const adg = daysBetween > 0 && firstWeight && lastWeight ? (lastWeight.weight - firstWeight.weight) / daysBetween : null;
     const trend = adg === null ? "flat" : adg > 0 ? "up" : adg < 0 ? "down" : "flat";
 
@@ -4537,9 +4535,10 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
 
 
                 {(() => {
-                  const totalPregnancies = offspringForMother.length;
-                  const liveBirths = offspringForMother.filter(c => !c.stillborn).length;
-                  const stillbornCount = offspringForMother.filter(c => c.stillborn).length;
+                  const fertility = fertilitySummaryForDam(a.id, { offspring, animals, gestations });
+                  const totalPregnancies = fertility.totalPregnancies;
+                  const liveBirths = fertility.liveBirths;
+                  const stillbornCount = fertility.stillbornCount;
                   return (
                     <div style={{ marginBottom: "16px", padding: "12px 14px", background: "var(--cream)", borderRadius: "var(--radius)", fontSize: "13px", color: "var(--ink2)" }}>
                       <div style={{ fontSize: "11px", fontWeight: 600, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.8px", marginBottom: "6px" }}>Fertility Summary</div>
@@ -4550,7 +4549,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "20px", marginBottom: "20px" }}>
                   <div>
                     <div style={{ fontSize: "11px", fontWeight: 600, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.8px", marginBottom: "4px" }}>Total Offspring</div>
-                    <div style={{ fontSize: "20px", fontWeight: 700, color: "var(--green)" }}>{offspringForMother.length}</div>
+                    <div style={{ fontSize: "20px", fontWeight: 700, color: "var(--green)" }}>{fertilitySummaryForDam(a.id, { offspring, animals, gestations }).offspringCount}</div>
                   </div>
                   <div>
                     <div style={{ fontSize: "11px", fontWeight: 600, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.8px", marginBottom: "4px" }}>Success Rate (%)</div>

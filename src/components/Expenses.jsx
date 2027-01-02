@@ -2,6 +2,7 @@ import { useState } from "react";
 import { EXPENSE_CATEGORIES } from "../lib/constants.js";
 import { fmt, getAnimalName, getCanonicalPastureNames, formatCompactDollar } from "../lib/helpers.js";
 import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
+import { moneyAmountError } from "../lib/inputLimits.js";
 import { Card, Btn, Input, Select, SectionTitle, Textarea, Badge } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 
@@ -39,7 +40,11 @@ export default function Expenses({ expenses, setExpenses, animals, pastures }) {
   function addExpense() {
     const amount = form.amount?.trim() ? parseFloat(form.amount) : NaN;
     const dateSan = sanitizeDate(form.date);
-    if (!dateSan || !Number.isFinite(amount) || amount < 0) return;
+    const amountError = moneyAmountError(amount);
+    if (!dateSan || amountError) {
+      window.alert(!dateSan ? "Enter a real expense date." : amountError);
+      return;
+    }
     setExpenses(prev => [...prev, {
       id: Date.now().toString(),
       date: dateSan,
@@ -59,7 +64,11 @@ export default function Expenses({ expenses, setExpenses, animals, pastures }) {
   function updateExpense() {
     const amount = form.amount?.trim() ? parseFloat(form.amount) : NaN;
     const dateSan = sanitizeDate(form.date);
-    if (!editingId || !dateSan || !Number.isFinite(amount) || amount < 0) return;
+    const amountError = moneyAmountError(amount);
+    if (!editingId || !dateSan || amountError) {
+      window.alert(!dateSan ? "Enter a real expense date." : amountError);
+      return;
+    }
     setExpenses(prev => prev.map(e => e.id !== editingId ? e : {
       ...e,
       date: dateSan,

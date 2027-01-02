@@ -3,6 +3,7 @@ import { Card, Btn, Input, Select, Textarea, SectionTitle } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 import { sanitizeDate, todayLocalISODate, DATE_WARN_INVALID } from "../lib/dateUtils.js";
 import { formatCompactDollar, getCanonicalPastureNames } from "../lib/helpers.js";
+import { baleQuantityError } from "../lib/inputLimits.js";
 import {
   deleteHayHarvest,
   deleteHayHarvestMove,
@@ -69,8 +70,16 @@ export default function HayProduction({
       window.alert(DATE_WARN_INVALID);
       return;
     }
+    const baleError = baleQuantityError(form.balesProduced, "Bales produced");
+    if (baleError) {
+      window.alert(baleError);
+      return;
+    }
     const record = buildHarvestRecord(form, { id: editingId || crypto.randomUUID(), sanitizeDate });
-    if (!record) return;
+    if (!record) {
+      window.alert("Enter a field name, harvest date, and bale count before saving.");
+      return;
+    }
     if (editingId) {
       const existing = hayHarvests.find(harvest => harvest.id === editingId);
       const totals = harvestTotals(existing, hayHarvestMoves, haySales);

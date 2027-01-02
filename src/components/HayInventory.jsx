@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Card, Btn, Input, Select, Textarea, SectionTitle } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 import { sanitizeDate, todayLocalISODate, DATE_WARN_INVALID } from "../lib/dateUtils.js";
+import { baleQuantityError, moneyAmountError } from "../lib/inputLimits.js";
 import { formatCompactDollar, getCanonicalPastureNames } from "../lib/helpers.js";
 import { saveHayLot, logHayTransaction, updateHayTransaction, deleteHayLot, deleteHayTransaction, deleteHayHarvestMove } from "../lib/db.js";
 import {
@@ -107,7 +108,16 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
 
   async function handleSaveDelivery() {
     const qty = Number(deliveryForm.quantity);
-    if (!qty || qty <= 0) return;
+    const qtyError = baleQuantityError(qty, "Delivery quantity");
+    if (qtyError) {
+      window.alert(qtyError);
+      return;
+    }
+    const costError = deliveryForm.homeGrown ? "" : moneyAmountError(deliveryForm.costPerBale || 0, { allowZero: true });
+    if (deliveryForm.costPerBale && costError) {
+      window.alert(costError);
+      return;
+    }
     const deliveryDate = sanitizeDate(deliveryForm.date);
     if (!deliveryDate) {
       window.alert(DATE_WARN_INVALID);

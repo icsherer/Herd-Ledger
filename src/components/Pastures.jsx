@@ -4,6 +4,7 @@ import { getAnimalName, fmt, getBreedingMaleInPasture, getEligibleFemalesForRunn
 import { Card, Btn, Input, PastureCombo, SectionTitle, Select, Textarea } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
+import { baleQuantityError, moneyAmountError } from "../lib/inputLimits.js";
 import { saveHayLot, logHayTransaction, deleteHayTransaction } from "../lib/db.js";
 import { isHayFeedType, syncPastureHayFeed } from "../lib/hayInventory.js";
 
@@ -217,11 +218,22 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
   async function saveFeedEntry() {
     if (!logFeedPasture || !setPastureFeedLogs) return;
     const qty = parseInt(feedForm.quantity, 10);
-    if (!Number.isFinite(qty) || qty < 1) return;
+    const qtyError = baleQuantityError(qty, "Quantity");
+    if (qtyError) {
+      window.alert(qtyError);
+      return;
+    }
     const cost = feedForm.cost.trim() ? parseFloat(feedForm.cost) : null;
     const costNum = cost != null && !Number.isNaN(cost) ? cost : 0;
+    if (cost != null && moneyAmountError(costNum, { allowZero: true })) {
+      window.alert(moneyAmountError(costNum, { allowZero: true }));
+      return;
+    }
     const rawDate = (feedForm.date || "").trim();
-    if (rawDate && !sanitizeDate(rawDate)) return;
+    if (rawDate && !sanitizeDate(rawDate)) {
+      window.alert("Enter a real feed date.");
+      return;
+    }
     const date = sanitizeDate(rawDate) || todayLocalISODate();
     const feedType = feedForm.feedType || FEED_TYPES[0];
     const notes = (feedForm.notes || "").trim() || undefined;

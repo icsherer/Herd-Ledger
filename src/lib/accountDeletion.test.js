@@ -10,5 +10,6 @@ describe("account deletion migration", () => {
     assert.equal(backupAt >= 0 && deleteAt > backupAt, true);
     assert.equal(sql.includes("on delete cascade"), true);
     assert.equal(sql.includes("storage.objects"), false);
+    assert.equal(sql.includes("including all excluding identity"), true);
   });
 });

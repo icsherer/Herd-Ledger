@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Card } from "./ui.jsx";
 import { formatCompactDollar } from "../lib/helpers.js";
+import { shouldQueryAnimalCosts } from "../lib/animalCosts.js";
 
 function totalsFromRows(rows) {
   let purchase = 0;
@@ -30,13 +31,14 @@ function Metric({ label, value, color }) {
 }
 
 export default function AnimalCostCard({ animalId, supabase, userId }) {
-  const [loading, setLoading] = useState(Boolean(animalId && userId && supabase));
+  const canQuery = Boolean(animalId && supabase && shouldQueryAnimalCosts(userId));
+  const [loading, setLoading] = useState(canQuery);
   const [rows, setRows] = useState([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
-    if (!animalId || !userId || !supabase) {
+    if (!animalId || !supabase || !shouldQueryAnimalCosts(userId)) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- reset local card state when the animal/user context is missing
       setRows([]);
       setError("");
@@ -59,6 +61,12 @@ export default function AnimalCostCard({ animalId, supabase, userId }) {
         } else {
           setRows(data || []);
         }
+        setLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setRows([]);
+        setError("Could not load costs.");
         setLoading(false);
       });
     return () => { cancelled = true; };

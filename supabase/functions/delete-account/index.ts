@@ -51,6 +51,109 @@ async function collectCustomerIds(
   return [...ids];
 }
 
+const STORAGE_BUCKETS = ["animal-photos", "animal-documents", "horse-documents"];
+
+function storageObjectPath(stored: string, bucket: string): string | null {
+  const trimmed = stored.trim();
+  if (!trimmed) return null;
+  if (!/^https?:\/\//i.test(trimmed)) return trimmed.replace(/^\/+/, "");
+  try {
+    const url = new URL(trimmed);
+    const markers = [
+      `/storage/v1/object/public/${bucket}/`,
+      `/storage/v1/object/sign/${bucket}/`,
+      `/storage/v1/object/authenticated/${bucket}/`,
+      `/storage/v1/object/${bucket}/`,
+    ];
+    for (const marker of markers) {
+      const idx = url.pathname.indexOf(marker);
+      if (idx === -1) continue;
+      const path = decodeURIComponent(url.pathname.slice(idx + marker.length));
+      return path || null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function removeUserStorageFiles(
+  supabaseUrl: string,
+  serviceRoleKey: string,
+  userId: string,
+): Promise<void> {
+  const animalsRes = await fetch(
+    `${supabaseUrl}/rest/v1/animals?user_id=eq.${userId}&select=id,extra_data`,
+    {
+      headers: {
+        apikey: serviceRoleKey,
+        Authorization: `Bearer ${serviceRoleKey}`,
+      },
+    },
+  );
+  if (!animalsRes.ok) {
+    throw new Error(`Failed to load animals for storage cleanup: ${await animalsRes.text()}`);
+  }
+  const animals = await animalsRes.json();
+  const pathsByBucket: Record<string, Set<string>> = {
+    "animal-photos": new Set(),
+    "animal-documents": new Set(),
+    "horse-documents": new Set(),
+  };
+
+  for (const animal of animals || []) {
+    const extra = animal?.extra_data || {};
+    if (typeof extra.photoUrl === "string") {
+      const photoPath = storageObjectPath(extra.photoUrl, "animal-photos");
+      if (photoPath) pathsByBucket["animal-photos"].add(photoPath);
+    }
+    for (const doc of extra.documents || []) {
+      const stored = doc?.storagePath || doc?.fileUrl || doc?.publicUrl || doc?.url;
+      if (typeof stored !== "string") continue;
+      const bucket = stored.includes("/horse-documents/") ? "horse-documents" : "animal-documents";
+      const path = storageObjectPath(stored, bucket);
+      if (path) pathsByBucket[bucket].add(path);
+    }
+    if (animal?.id) {
+      for (const bucket of STORAGE_BUCKETS) {
+        const listRes = await fetch(`${supabaseUrl}/storage/v1/object/list/${bucket}`, {
+          method: "POST",
+          headers: {
+            apikey: serviceRoleKey,
+            Authorization: `Bearer ${serviceRoleKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ prefix: String(animal.id), limit: 1000 }),
+        });
+        if (!listRes.ok) continue;
+        const listed = await listRes.json();
+        for (const item of listed || []) {
+          if (!item?.name) continue;
+          const name = String(item.name);
+          pathsByBucket[bucket].add(name.includes("/") ? name : `${animal.id}/${name}`);
+        }
+      }
+    }
+  }
+
+  for (const bucket of STORAGE_BUCKETS) {
+    const paths = [...pathsByBucket[bucket]];
+    if (paths.length === 0) continue;
+    const removeRes = await fetch(`${supabaseUrl}/storage/v1/object/${bucket}`, {
+      method: "DELETE",
+      headers: {
+        apikey: serviceRoleKey,
+        Authorization: `Bearer ${serviceRoleKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ prefixes: paths }),
+    });
+    if (!removeRes.ok) {
+      throw new Error(`Failed to delete ${bucket} files: ${await removeRes.text()}`);
+    }
+  }
+}
+
 async function storedCustomerId(
   supabaseUrl: string,
   serviceRoleKey: string,
@@ -152,6 +255,16 @@ Deno.serve(async (req: Request) => {
     await cancelStripeSubscriptionsForUser(supabaseUrl, serviceRoleKey, user.id);
   } catch (err) {
     console.error("delete-account Stripe cancel failed", err);
+    return new Response(JSON.stringify({ error: String(err) }), {
+      status: 500,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+
+  try {
+    await removeUserStorageFiles(supabaseUrl, serviceRoleKey, user.id);
+  } catch (err) {
+    console.error("delete-account storage cleanup failed", err);
     return new Response(JSON.stringify({ error: String(err) }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },

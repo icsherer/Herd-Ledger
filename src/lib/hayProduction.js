@@ -36,6 +36,29 @@ export function hayHarvestNote(harvestId, extra) {
   return text ? `${token} ${text}` : token;
 }
 
+export function haySalePriceError(pricePerBale, totalAmount) {
+  if (pricePerBale !== "" && pricePerBale != null) {
+    const price = Number(pricePerBale);
+    if (!Number.isFinite(price) || price < 0) return "Price per bale cannot be negative.";
+  }
+  if (totalAmount !== "" && totalAmount != null) {
+    const total = Number(totalAmount);
+    if (!Number.isFinite(total) || total < 0) return "Sale total cannot be negative.";
+  }
+  return "";
+}
+
+export function harvestMoveUndoError(move, lot, logs) {
+  if (!move) return "That move is no longer recorded.";
+  if (!lot) return "";
+  if (Number(lot.quantity) !== Number(move.quantity)) {
+    return "This lot has already been used. Undo is only available while the moved bales are still in inventory.";
+  }
+  const used = (logs || []).some(log => log.lotId === lot.id && log.action === "usage" && (Number(log.quantity) || 0) > 0);
+  if (used) return "This lot has already been used. Undo is only available while the moved bales are still in inventory.";
+  return "";
+}
+
 export function inventoryBaleType(baleType) {
   return baleType === "Round" ? "round" : "square";
 }

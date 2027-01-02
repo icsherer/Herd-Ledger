@@ -2,10 +2,13 @@ import { useState } from "react";
 import { Card, Btn, Input, Select, Textarea, SectionTitle } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 import { sanitizeDate, todayLocalISODate, DATE_WARN_INVALID } from "../lib/dateUtils.js";
-import { formatCompactDollar } from "../lib/helpers.js";
+import { formatCompactDollar, getCanonicalPastureNames } from "../lib/helpers.js";
 import {
   deleteHayHarvest,
+  deleteHayHarvestMove,
+  deleteHayLot,
   deleteHaySale,
+  deleteHayTransaction,
   moveHayHarvestToInventory,
   saveHayHarvest,
   saveHayHarvestSaleRpc,
@@ -21,6 +24,8 @@ import {
   hayHarvestNote,
   hayProductionYearOptions,
   hayProductionYearTotals,
+  haySalePriceError,
+  harvestMoveUndoError,
   inventoryBaleType,
   inventoryWeightDefault,
   saleTotal,
@@ -30,10 +35,13 @@ export default function HayProduction({
   hayHarvests, setHayHarvests,
   hayHarvestMoves, setHayHarvestMoves,
   haySales, setHaySales,
+  hayLots = [],
   setHayLots,
+  hayLogs = [],
   setHayLogs,
-  pastures, user,
+  pastures, animals = [], user,
 }) {
+  const pastureOptions = getCanonicalPastureNames(animals, pastures);
   const today = todayLocalISODate();
   const currentYear = today.slice(0, 4);
   const [yearView, setYearView] = useState(currentYear);
@@ -105,7 +113,10 @@ export default function HayProduction({
   async function handleMove(harvest) {
     const totals = harvestTotals(harvest, hayHarvestMoves, haySales);
     const qty = Number(action?.quantity);
-    if (!qty || qty <= 0 || qty > totals.remaining) return;
+    if (!qty || qty <= 0 || qty > totals.remaining) {
+      window.alert("Enter a move quantity within the bales still remaining.");
+      return;
+    }
     const lot = {
       id: crypto.randomUUID(),
       type: "Hay",
@@ -177,7 +188,15 @@ export default function HayProduction({
       window.alert(DATE_WARN_INVALID);
       return;
     }
-    if (!qty || qty <= 0 || qty > available || !buyerName) return;
+    if (!qty || qty <= 0 || qty > available || !buyerName) {
+      window.alert(!buyerName ? "Enter a buyer." : "Enter a sale quantity within the bales still available.");
+      return;
+    }
+    const priceError = haySalePriceError(action?.pricePerBale, action?.totalAmount);
+    if (priceError) {
+      window.alert(priceError);
+      return;
+    }
     const price = action?.pricePerBale === "" || action?.pricePerBale == null ? null : Number(action.pricePerBale);
     const total = saleTotal(qty, price == null ? "" : price, action?.totalAmount ?? "");
     const sale = {
@@ -207,6 +226,31 @@ export default function HayProduction({
     } catch (err) {
       console.error("[Hay Production] sale failed:", err);
       window.alert("Could not save this hay sale. Check your connection and try again.");
+    }
+    setSaving(false);
+  }
+
+  async function handleUndoMove(move) {
+    const lot = (hayLots || []).find(item => item.id === move.lotId) || null;
+    const undoError = harvestMoveUndoError(move, lot, hayLogs);
+    if (undoError) {
+      window.alert(undoError);
+      return;
+    }
+    if (!window.confirm("Undo this move and remove the inventory lot it created?")) return;
+    setSaving(true);
+    try {
+      if (user && !user.isGuest) {
+        await deleteHayHarvestMove(user.id, move.id);
+        if (move.logId) await deleteHayTransaction(user.id, move.logId);
+        if (move.lotId) await deleteHayLot(user.id, move.lotId);
+      }
+      setHayHarvestMoves(prev => prev.filter(item => item.id !== move.id));
+      if (move.logId) setHayLogs(prev => prev.filter(item => item.id !== move.logId));
+      if (move.lotId) setHayLots(prev => prev.filter(item => item.id !== move.lotId));
+    } catch (err) {
+      console.error("[Hay Production] undo move failed:", err);
+      window.alert("Could not undo this move. Check your connection and try again.");
     }
     setSaving(false);
   }
@@ -257,9 +301,9 @@ export default function HayProduction({
         <Card style={{ marginBottom: 16, padding: "20px 22px" }}>
           <div style={{ fontFamily: "'Playfair Display', serif", fontWeight: 700, marginBottom: 12 }}>{editingId ? "Edit harvest" : "Record harvest"}</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <Select label="Field" value={(pastures || []).includes(form.fieldName) ? form.fieldName : ""} onChange={e => setForm(f => ({ ...f, fieldName: e.target.value }))}>
+            <Select label="Field" value={pastureOptions.includes(form.fieldName) ? form.fieldName : ""} onChange={e => setForm(f => ({ ...f, fieldName: e.target.value }))}>
               <option value="">— Type a field name below —</option>
-              {(pastures || []).map(name => <option key={name} value={name}>{name}</option>)}
+              {pastureOptions.map(name => <option key={name} value={name}>{name}</option>)}
             </Select>
             <Input label="Field name" value={form.fieldName} onChange={e => setForm(f => ({ ...f, fieldName: e.target.value }))} placeholder="Pasture or field" />
             <DateInputWithValidation label="Harvest date" value={form.harvestDate} onValueChange={val => setForm(f => ({ ...f, harvestDate: val }))} />
@@ -321,7 +365,7 @@ export default function HayProduction({
                 <Input label={`Bales to move (max ${totals.remaining})`} type="number" min="1" max={totals.remaining} value={acting.quantity} onChange={e => setAction(a => ({ ...a, quantity: e.target.value }))} />
                 <Select label="Storage location (optional)" value={acting.pastureId} onChange={e => setAction(a => ({ ...a, pastureId: e.target.value }))}>
                   <option value="">— None —</option>
-                  {(pastures || []).map(name => <option key={name} value={name}>{name}</option>)}
+                  {pastureOptions.map(name => <option key={name} value={name}>{name}</option>)}
                 </Select>
                 <div style={{ display: "flex", gap: 8 }}>
                   <Btn size="sm" onClick={() => handleMove(harvest)} disabled={saving}>Save move</Btn>
@@ -345,6 +389,19 @@ export default function HayProduction({
                   <Btn size="sm" onClick={() => handleSaveSale(harvest)} disabled={saving}>Save sale</Btn>
                   <Btn size="sm" variant="secondary" onClick={() => setAction(null)}>Cancel</Btn>
                 </div>
+              </div>
+            )}
+
+            {(hayHarvestMoves || []).filter(move => move.harvestId === harvest.id).length > 0 && (
+              <div style={{ marginTop: 12 }}>
+                {(hayHarvestMoves || []).filter(move => move.harvestId === harvest.id).map(move => (
+                  <div key={move.id} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "8px 0", borderTop: "1px solid var(--cream2)", flexWrap: "wrap" }}>
+                    <div style={{ fontSize: "0.85rem" }}>
+                      {move.movedOn} · moved {move.quantity} bales{move.pastureId ? ` to ${move.pastureId}` : ""}
+                    </div>
+                    <Btn size="sm" variant="secondary" onClick={() => handleUndoMove(move)} disabled={saving}>Undo move</Btn>
+                  </div>
+                ))}
               </div>
             )}
 

@@ -5,6 +5,8 @@ import {
   hayProductionYearTotals,
   inventoryBaleType,
   saleTotal,
+  haySalePriceError,
+  harvestMoveUndoError,
 } from "./hayProduction.js";
 
 const harvest = { id: "h1", balesProduced: 100, harvestDate: "2026-06-15" };
@@ -46,5 +48,18 @@ describe("hay production totals", () => {
     assert.equal(totals.sold, 10);
     assert.equal(totals.remaining, 65);
     assert.equal(totals.revenue, 500);
+  });
+});
+
+describe("hay sale price and move undo", () => {
+  it("rejects a negative hay sale price before it reaches the database", () => {
+    assert.equal(haySalePriceError("-5", ""), "Price per bale cannot be negative.");
+    assert.equal(haySalePriceError("60", "600"), "");
+  });
+
+  it("allows undo only while the moved bales are still in the lot", () => {
+    const move = { quantity: 8, lotId: "lot-1" };
+    assert.equal(harvestMoveUndoError(move, { id: "lot-1", quantity: 8 }, []), "");
+    assert.match(harvestMoveUndoError(move, { id: "lot-1", quantity: 3 }, []), /already been used/);
   });
 });

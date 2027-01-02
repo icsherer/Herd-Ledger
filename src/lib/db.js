@@ -789,6 +789,14 @@ export async function deleteHaySale(userId, saleId) {
   }
 }
 
+export async function deleteHayHarvestMove(userId, moveId) {
+  const { error } = await supabase.from('hay_harvest_moves').delete().eq('id', moveId).eq('user_id', userId);
+  if (error) {
+    console.error('[DB] deleteHayHarvestMove error:', error);
+    throw error;
+  }
+}
+
 export async function deleteHayLot(userId, lotId) {
   const { error } = await supabase.from('hay_inventory_lots').delete()
     .eq('id', lotId).eq('user_id', userId);

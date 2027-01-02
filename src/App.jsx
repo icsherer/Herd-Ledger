@@ -393,6 +393,7 @@ export default function App() {
         setHayHarvestMoves(Array.isArray(data.hayHarvestMoves) ? data.hayHarvestMoves : []);
         setHaySales(Array.isArray(data.haySales) ? data.haySales : []);
       } catch {
+        setLoadError("Guest data on this device could not be read. Saving is paused so the stored copy is not overwritten.");
         setAnimals([]);
         setGestations([]);
         setNotes([]);
@@ -408,6 +409,8 @@ export default function App() {
         setHayHarvests([]);
         setHayHarvestMoves([]);
         setHaySales([]);
+        setLoadDone(false);
+        return;
       }
       setLoadDone(true);
       return;
@@ -522,15 +525,17 @@ export default function App() {
         hayHarvestMoves: hayHarvestMovesRef.current,
         haySales: haySalesRef.current,
       }));
+      return true;
     } catch {
-      // Guest persistence is best-effort; quota errors should not crash the app.
+      return false;
     }
   };
+
 
   useEffect(() => {
     console.log('[PERSIST] animals fired — user:', !!user, 'loadDone:', initialLoadDone.current, 'isGuest:', user?.isGuest);
     if (!user || !initialLoadDone.current) return;
-    if (user.isGuest) { persistGuest(); completeSave(); return; }
+    if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try {
@@ -554,7 +559,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
-    if (user.isGuest) { persistGuest(); completeSave(); return; }
+    if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistGestations(user.id, gestationsRef.current); completeSave(); }
@@ -565,7 +570,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
-    if (user.isGuest) { persistGuest(); completeSave(); return; }
+    if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistNotes(user.id, notesRef.current); completeSave(); }
@@ -576,7 +581,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
-    if (user.isGuest) { persistGuest(); completeSave(); return; }
+    if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistOffspring(user.id, offspringRef.current); completeSave(); }
@@ -587,7 +592,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
-    if (user.isGuest) { persistGuest(); completeSave(); return; }
+    if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistSettings(user.id, settingsRef.current); completeSave(); }
@@ -598,7 +603,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
-    if (user.isGuest) { persistGuest(); completeSave(); return; }
+    if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistFeederPrograms(user.id, feederProgramsRef.current); completeSave(); }
@@ -609,7 +614,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
-    if (user.isGuest) { persistGuest(); completeSave(); return; }
+    if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistPastures(user.id, pasturesRef.current, pastureBaleCountsRef.current); completeSave(); }
@@ -620,7 +625,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
-    if (user.isGuest) { persistGuest(); completeSave(); return; }
+    if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistPastureFeedLogs(user.id, pastureFeedLogsRef.current); completeSave(); }
@@ -631,7 +636,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
-    if (user.isGuest) { persistGuest(); completeSave(); return; }
+    if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistExpenses(user.id, expensesRef.current); completeSave(); }
@@ -642,7 +647,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
-    if (user.isGuest) { persistGuest(); completeSave(); return; }
+    if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistLoadSales(user.id, loadSalesRef.current); completeSave(); }
@@ -653,7 +658,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
-    if (user.isGuest) { persistGuest(); completeSave(); return; }
+    if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistTasks(user.id, tasksRef.current); completeSave(); }
@@ -664,7 +669,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
-    if (user.isGuest) { persistGuest(); completeSave(); return; }
+    if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     const t = setTimeout(async () => {
       if (saveIndicatorEnabled.current) setSaveStatus("saving");
       try { await persistContacts(user.id, contactsRef.current); completeSave(); }
@@ -675,7 +680,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
-    if (user.isGuest) { persistGuest(); completeSave(); }
+    if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); }
   }, [user, hayLots, hayLogs, hayHarvests, hayHarvestMoves, haySales]);
 
   // Mirror loadDone into the ref AFTER all persist effects run (effects fire in source order).
@@ -749,12 +754,12 @@ export default function App() {
     return <Auth onLogin={() => {}} onContinueAsGuest={() => setUser(GUEST_USER)} />;
   }
 
-  if (loadError && !user.isGuest) {
+  if (loadError) {
     return (
       <div style={{ minHeight: "100vh", background: "var(--cream)", display: "flex", alignItems: "center", justifyContent: "center", padding: "24px" }}>
         <div style={{ maxWidth: "420px", textAlign: "center" }}>
           <p style={{ color: "var(--ink2)", fontSize: "16px", marginBottom: "8px", fontWeight: 600 }}>Could not load your farm data.</p>
-          <p style={{ color: "var(--muted)", fontSize: "14px", marginBottom: "20px" }}>Saving is paused so existing records are not overwritten. Check your connection and try again.</p>
+          <p style={{ color: "var(--muted)", fontSize: "14px", marginBottom: "20px" }}>{loadError}</p>
           <button type="button" onClick={() => setLoadAttempt(n => n + 1)} style={{ padding: "10px 20px", background: "var(--green)", color: "#fff", border: "none", borderRadius: "var(--radius)", fontWeight: 600, cursor: "pointer" }}>Retry</button>
         </div>
       </div>

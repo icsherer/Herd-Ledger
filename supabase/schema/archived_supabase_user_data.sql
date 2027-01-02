@@ -1,3 +1,6 @@
+-- Archived copy of the outdated root file supabase_user_data.sql.
+-- Do not apply. Live user_data policies and grants differ from this draft.
+-- See supabase/schema/baseline_2027-01-02.sql for the live column snapshot.
 -- Run this in the Supabase SQL Editor to create the user_data table for Herd Ledger.
 -- Table: one row per user per key (animals, gestations, notes, offspring); data stored as JSONB.
 

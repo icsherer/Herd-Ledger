@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { SPECIES, HEAT_CYCLE_DAYS_BY_SPECIES, HEAT_CYCLE_DAYS_DEFAULT } from "../lib/constants.js";
 import { getAnimalName, fmt, dueDate, dueDateRangeFromSingleDate, progress, fmtDueRange, fmtExposure, daysUntilDue, isOverdue, formatGestationDaysRemaining, breedingDateForProgress, getOffspringTerm, isFemale, getBreedingMalesForSpecies, getAgeBasedSexTerm, parseDateSafe, currentBreedingGestations } from "../lib/helpers.js";
 import { sanitizeDate, sanitizeBirthDate, todayLocalISODate, localISODateFromDate } from "../lib/dateUtils.js";
+import { reopenGestationAfterDeliveryDelete } from "../lib/calvingSync.js";
 import { Card, Btn, Input, Select, Textarea, SectionTitle, ProgressBar, Badge } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 import { activePregnancyForAnimal, findGestationConflict } from "../lib/breedingSave.js";
@@ -335,6 +336,22 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
         ? { ...gr, status: "Delivered", deliveredAt, calf: calfData }
         : gr
     ));
+    if (isEdit && g?.calf?.animalId && setAnimals) {
+      setAnimals(prev => (prev ?? []).map(an => an.id === g.calf.animalId ? { ...an, dob: deliveryDate } : an));
+    }
+    if (isEdit && mother && setOffspring) {
+      setOffspring(prev => {
+        const list = prev?.[mother.id] ?? [];
+        return {
+          ...prev,
+          [mother.id]: list.map(calf => (
+            calf.id === g?.calf?.animalId || (!g?.calf?.animalId && calf.dob === String(g?.deliveredAt || "").slice(0, 10))
+              ? { ...calf, dob: deliveryDate, birthWeight: birthWeightVal }
+              : calf
+          )),
+        };
+      });
+    }
     setShowCalfForm(false);
     setDeliveringId(null);
     setEditingCalfGestationId(null);
@@ -367,7 +384,7 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
       } else if (setTab && setViewingAnimal && setPromptAddOffspring) {
         setTab("animals");
         setViewingAnimal(mother);
-        setPromptAddOffspring({ animalId: mother.id, deliveryDate });
+        setPromptAddOffspring({ animalId: mother.id, deliveryDate, birthWeight: birthWeightVal });
       }
     }
   }
@@ -397,7 +414,7 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
       setAnimals(prev => prev.filter(an => an.id !== g.calf.animalId));
     }
     setGestations(p => (p ?? []).map(gr =>
-      gr.id === gestationId ? { ...gr, calf: undefined } : gr
+      gr.id === gestationId ? reopenGestationAfterDeliveryDelete(gr) : gr
     ));
   }
 

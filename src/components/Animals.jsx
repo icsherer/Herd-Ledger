@@ -19,7 +19,7 @@ import {
 } from "../lib/constants.js";
 import { useState, useEffect, useRef } from "react";
 import * as XLSX from "xlsx";
-import { getSexOptions, getOffspringSexOptions, getOffspringDefaultSex, getOffspringTerm, getCalculatedWeaningDate, getHealthStatus, getAnimalName, fmt, ageFromDob, getAgeInMonths, getAgeBasedSexTerm, getCanonicalPastureNames, resolvePastureName, pastureNameEq, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, getRunningWithMaleForFemale, createMovementJournalEntry, isFemale, isMale, dueDate, dueDateRangeFromSingleDate, displaySex, fmtDueRange, fmtExposure, progress, breedingDateForProgress, daysUntilDue, birthDateWithinGestationWindow, breedingDateFromDelivery, isBreedingMale, feederDaysOnFeed, estimatedWeightFromADG, getLatestWeightForAnimal, getADGDefault, getNextExpectedHeatDate, checkInbreedingByParentIds, latestBreedingForAnimal, breedingEventDate, breedingSupersededByLater } from "../lib/helpers.js";
+import { getSexOptions, getOffspringSexOptions, getOffspringDefaultSex, getOffspringTerm, getCalculatedWeaningDate, getHealthStatus, getAnimalName, fmt, ageFromDob, getAgeInMonths, getAgeBasedSexTerm, getCanonicalPastureNames, resolvePastureName, pastureNameEq, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, getRunningWithMaleForFemale, createMovementJournalEntry, isFemale, isMale, dueDate, dueDateRangeFromSingleDate, displaySex, fmtDueRange, fmtExposure, progress, breedingDateForProgress, daysUntilDue, breedingDateFromDelivery, isBreedingMale, feederDaysOnFeed, estimatedWeightFromADG, getLatestWeightForAnimal, getADGDefault, getNextExpectedHeatDate, checkInbreedingByParentIds, latestBreedingForAnimal, breedingEventDate, breedingSupersededByLater } from "../lib/helpers.js";
 import { Card, Badge, Btn, Input, Select, Textarea, PastureCombo, SectionTitle } from "./ui.jsx";
 import { activePregnancyForAnimal, findGestationConflict } from "../lib/breedingSave.js";
 import ContactPicker from "./ContactPicker.jsx";
@@ -35,6 +35,7 @@ import {
   uploadAnimalPhoto,
 } from "../lib/animalStorage.js";
 import { sanitizeDate, sanitizeBirthDate, isValidDate, fixBreedingDueTwoDigitYear, DATE_WARN_INVALID, todayLocalISODate, localISODatePlusDays, localISODateFromDate } from "../lib/dateUtils.js";
+import { findGestationForCalf, gestationWithCalf } from "../lib/calvingSync.js";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 
 const EMPTY_BREEDING_FORM = {
@@ -1652,12 +1653,9 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
         if (!isProUser && activeCount >= 20) { setShowUpgradeModal?.(true); return; }
       }
       const prevRec = isEdit ? offspringForMother.find(c => c.id === editingOffspringId) : null;
-      const activeForMother = gestations.filter(g => g.animalId === a.id && g.status !== "Delivered");
-      const targetedGestation = deliveringGestationId
-        ? activeForMother.find(g => g.id === deliveringGestationId)
-        : null;
-      const matchingGestation = targetedGestation
-        || (rec.dob ? activeForMother.find(g => birthDateWithinGestationWindow(rec.dob, g)) : null);
+      const matchingGestation = isEdit
+        ? (gestations || []).find(g => g.calf?.animalId === editingOffspringId) || null
+        : findGestationForCalf(gestations, a.id, rec.dob);
       const existingAnimal = isEdit ? animals.find(an => an.id === editingOffspringId) : null;
       const usableSireId = (id) => (id && id !== "unknown" ? id : undefined);
       const sireIdFromGestation = usableSireId(matchingGestation?.sireAnimalId)
@@ -1718,10 +1716,10 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
         if (matchingGestation) {
           setGestations(prev => prev.map(gr =>
             gr.id === matchingGestation.id
-              ? { ...gr, status: "Delivered", deliveredAt: rec.dob || todayLocalISODate(), calf: calfData }
+              ? gestationWithCalf(gr, calfData, rec.dob || todayLocalISODate())
               : gr
           ));
-        } else if (activeForMother.length === 0 && rec.dob) {
+        } else if (!(gestations || []).some(g => g.animalId === a.id && g.status !== "Delivered") && rec.dob) {
           const gestationDays = SPECIES[a.species]?.days ?? 283;
           const breedingDate = breedingDateFromDelivery(rec.dob, gestationDays);
           const newGestation = {
@@ -6380,7 +6378,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                     tagColor: "",
                     sex: getOffspringDefaultSex(dam?.species),
                     species: dam?.species || "",
-                    birthWeight: "",
+                    birthWeight: promptAddOffspring.birthWeight != null ? String(promptAddOffspring.birthWeight) : "",
                     color: "",
                     dob: promptAddOffspring.deliveryDate || "",
                     weaningDate: "",

@@ -11,7 +11,9 @@ import {
   persistExpenses, persistFeederPrograms, persistLoadSales, persistNotes,
   persistPastures, persistPastureFeedLogs, persistSettings, persistOffspring,
   loadHayInventory, loadHayProduction, loadSubscription, logAnimalHistory,
+  readFarmWatermark,
 } from './lib/db.js';
+import { FARM_SYNC_CHANNEL } from "./lib/farmSync.js";
 import { animalsNeedingHistorySnapshot } from "./lib/animalHistory.js";
 import { SAVE_DEBOUNCE_MS, runSaveWithRetry, saveStatusLabel, shouldWarnBeforeUnload } from "./lib/saveQueue.js";
 import Dashboard from "./components/Dashboard.jsx";
@@ -255,6 +257,13 @@ export default function App() {
   const saveErrorSticky = useRef(false);
   const pendingSaves = useRef(0);
   const animalsSaveRef = useRef(Promise.resolve());
+  const farmSaveRef = useRef(Promise.resolve());
+
+  function enqueueFarmSave(task) {
+    const next = farmSaveRef.current.catch(() => {}).then(task);
+    farmSaveRef.current = next.then(() => {}, () => {});
+    return next;
+  }
   const pendingFlushes = useRef(new Map());
 
   const isGuest = user?.isGuest === true;
@@ -308,8 +317,12 @@ export default function App() {
     setSaveStatus("saving");
   }
 
-  function finishSave(ok) {
+  function finishSave(ok, skipped = false) {
     pendingSaves.current = Math.max(0, pendingSaves.current - 1);
+    if (skipped) {
+      if (pendingSaves.current === 0 && saveStatus !== "error") setSaveStatus(null);
+      return;
+    }
     if (!ok) markSaveFailed();
     else completeSave();
   }
@@ -435,13 +448,12 @@ export default function App() {
     initialLoadDone.current = false;
     setLoadDone(false);
     setLoadError(null);
-    loadAllData(user.id).then(({
+    loadAllData(user.id).then(async ({
       animals: animalsData, tasks: tasksData, gestations: gestationsData,
       contacts: contactsData, expenses: expensesData, feederPrograms: feederData,
       loadSales: salesData, notes: notesData, pastures: pasturesData,
       pastureBaleCounts: baleCountsData,
       pastureFeedLogs: feedLogsData, settings: settingsData, offspring: offspringData,
-      animalsUpdatedAt,
     }) => {
       const { gestations: cleanedGestations, offspring: cleanedOffspring } =
         cleanupOrphanedRecords(animalsData, gestationsData, offspringData);
@@ -461,7 +473,7 @@ export default function App() {
       setLoadSales(salesData);
       setTasks(tasksData);
       setContacts(contactsData);
-      lastLoadedAt.current = Number(animalsUpdatedAt) || 0;
+      lastLoadedAt.current = await readFarmWatermark(user.id);
       setLoadDone(true);
     }).catch(err => {
       console.error('[DB] loadAllData failed:', err);
@@ -475,6 +487,35 @@ export default function App() {
 
   // Tracks when data was last loaded or persisted — used to detect external DB changes
   const lastLoadedAt = useRef(0);
+  const farmChannelRef = useRef(null);
+  const ignoreRemotePersist = useRef(false);
+
+  function farmSync() {
+    return {
+      lastLoadedAt: lastLoadedAt.current,
+      onStaleData: async () => {
+        const fresh = await loadAllData(user.id);
+        lastLoadedAt.current = await readFarmWatermark(user.id);
+        ignoreRemotePersist.current = true;
+        setAnimals(fresh.animals);
+        setGestations(fresh.gestations);
+        setNotes(fresh.notes);
+        setOffspring(fresh.offspring && typeof fresh.offspring === "object" ? fresh.offspring : {});
+        setPastures(fresh.pastures);
+        setPastureBaleCounts(fresh.pastureBaleCounts && typeof fresh.pastureBaleCounts === "object" ? fresh.pastureBaleCounts : {});
+        setPastureFeedLogs(fresh.pastureFeedLogs);
+        lastHistoryAnimals.current = fresh.animals;
+      },
+    };
+  }
+
+  function notifyOtherTabs() {
+    try {
+      farmChannelRef.current?.postMessage({ userId: user?.id, at: lastLoadedAt.current });
+    } catch {
+      // Other tabs still refresh on focus if BroadcastChannel is unavailable.
+    }
+  }
 
   // Refs always mirror latest state so debounced callbacks never close over stale values.
   // Updating .current during render is intentional; doing it in an effect would let a save run on stale data.
@@ -550,19 +591,23 @@ export default function App() {
   useEffect(() => {
     console.log('[PERSIST] animals fired — user:', !!user, 'loadDone:', initialLoadDone.current, 'isGuest:', user?.isGuest);
     if (!user || !initialLoadDone.current) return;
+    if (ignoreRemotePersist.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const run = async () => {
       beginSave();
       let skipped = false;
-      const save = animalsSaveRef.current.catch(() => {}).then(() => runSaveWithRetry(async () => {
+      const save = enqueueFarmSave(() => runSaveWithRetry(async () => {
         const result = await persistAnimals(user.id, animalsRef.current, {
           lastLoadedAt: lastLoadedAt.current,
           onStaleData: async () => {
             const fresh = await loadAllData(user.id);
-            lastLoadedAt.current = Number(fresh.animalsUpdatedAt) || 0;
+            lastLoadedAt.current = await readFarmWatermark(user.id);
+            ignoreRemotePersist.current = true;
             setAnimals(fresh.animals);
+            setGestations(fresh.gestations);
             setNotes(fresh.notes);
+            setOffspring(fresh.offspring && typeof fresh.offspring === "object" ? fresh.offspring : {});
             setPastures(fresh.pastures);
             setPastureBaleCounts(fresh.pastureBaleCounts && typeof fresh.pastureBaleCounts === "object" ? fresh.pastureBaleCounts : {});
             setPastureFeedLogs(fresh.pastureFeedLogs);
@@ -573,7 +618,7 @@ export default function App() {
           skipped = true;
           return;
         }
-        if (result?.updatedAt) lastLoadedAt.current = result.updatedAt;
+        if (!result?.skipped) lastLoadedAt.current = await readFarmWatermark(user.id);
         const changedAnimals = animalsNeedingHistorySnapshot(lastHistoryAnimals.current, animalsRef.current);
         if (changedAnimals.length > 0) logAnimalHistory(user.id, changedAnimals);
         lastHistoryAnimals.current = animalsRef.current;
@@ -581,7 +626,8 @@ export default function App() {
       animalsSaveRef.current = save.catch(() => {});
       try {
         await save;
-        finishSave(!skipped);
+        if (!skipped) notifyOtherTabs();
+        finishSave(!skipped, skipped);
       } catch { finishSave(false); }
     };
     pendingFlushes.current.set("animals", run);
@@ -594,14 +640,20 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
+    if (ignoreRemotePersist.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
       beginSave();
       try {
-        await animalsSaveRef.current;
-        await runSaveWithRetry(() => persistGestations(user.id, gestationsRef.current));
-        finishSave(true);
+        let skipped = false;
+        await enqueueFarmSave(() => runSaveWithRetry(async () => {
+          const result = await persistGestations(user.id, gestationsRef.current, farmSync());
+          skipped = Boolean(result?.skipped);
+          if (!result?.skipped) lastLoadedAt.current = await readFarmWatermark(user.id);
+        }));
+        if (!skipped) notifyOtherTabs();
+        finishSave(!skipped, skipped);
       } catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
@@ -609,11 +661,21 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
+    if (ignoreRemotePersist.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
       beginSave();
-      try { await runSaveWithRetry(() => persistNotes(user.id, notesRef.current)); finishSave(true); }
+      try {
+        let skipped = false;
+        await enqueueFarmSave(() => runSaveWithRetry(async () => {
+          const result = await persistNotes(user.id, notesRef.current, farmSync());
+          skipped = Boolean(result?.skipped);
+          if (!result?.skipped) lastLoadedAt.current = await readFarmWatermark(user.id);
+        }));
+        if (!skipped) notifyOtherTabs();
+        finishSave(!skipped, skipped);
+      }
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
@@ -621,11 +683,21 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
+    if (ignoreRemotePersist.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
       beginSave();
-      try { await runSaveWithRetry(() => persistOffspring(user.id, offspringRef.current)); finishSave(true); }
+      try {
+        let skipped = false;
+        await enqueueFarmSave(() => runSaveWithRetry(async () => {
+          const result = await persistOffspring(user.id, offspringRef.current, farmSync());
+          skipped = Boolean(result?.skipped);
+          if (!result?.skipped) lastLoadedAt.current = await readFarmWatermark(user.id);
+        }));
+        if (!skipped) notifyOtherTabs();
+        finishSave(!skipped, skipped);
+      }
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
@@ -633,6 +705,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
+    if (ignoreRemotePersist.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
@@ -645,6 +718,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
+    if (ignoreRemotePersist.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
@@ -657,11 +731,21 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
+    if (ignoreRemotePersist.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
       beginSave();
-      try { await runSaveWithRetry(() => persistPastures(user.id, pasturesRef.current, pastureBaleCountsRef.current)); finishSave(true); }
+      try {
+        let skipped = false;
+        await enqueueFarmSave(() => runSaveWithRetry(async () => {
+          const result = await persistPastures(user.id, pasturesRef.current, pastureBaleCountsRef.current, farmSync());
+          skipped = Boolean(result?.skipped);
+          if (!result?.skipped) lastLoadedAt.current = await readFarmWatermark(user.id);
+        }));
+        if (!skipped) notifyOtherTabs();
+        finishSave(!skipped, skipped);
+      }
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
@@ -669,11 +753,21 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
+    if (ignoreRemotePersist.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
       beginSave();
-      try { await runSaveWithRetry(() => persistPastureFeedLogs(user.id, pastureFeedLogsRef.current)); finishSave(true); }
+      try {
+        let skipped = false;
+        await enqueueFarmSave(() => runSaveWithRetry(async () => {
+          const result = await persistPastureFeedLogs(user.id, pastureFeedLogsRef.current, farmSync());
+          skipped = Boolean(result?.skipped);
+          if (!result?.skipped) lastLoadedAt.current = await readFarmWatermark(user.id);
+        }));
+        if (!skipped) notifyOtherTabs();
+        finishSave(!skipped, skipped);
+      }
       catch { finishSave(false); }
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
@@ -681,6 +775,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
+    if (ignoreRemotePersist.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
@@ -693,6 +788,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
+    if (ignoreRemotePersist.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
@@ -705,6 +801,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
+    if (ignoreRemotePersist.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
@@ -717,6 +814,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
+    if (ignoreRemotePersist.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
     setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
@@ -748,13 +846,13 @@ export default function App() {
       const jobs = [...pendingFlushes.current.values()];
       pendingFlushes.current.clear();
       jobs.forEach(run => { run(); });
-      persistPastures(user.id, pasturesRef.current, pastureBaleCountsRef.current).catch(err => {
+      persistPastures(user.id, pasturesRef.current, pastureBaleCountsRef.current, farmSync()).catch(err => {
         console.error("[DB] pasture flush failed:", err);
       });
-      persistAnimals(user.id, animalsRef.current).catch(err => {
+      persistAnimals(user.id, animalsRef.current, farmSync()).catch(err => {
         console.error("[DB] animal flush failed:", err);
       });
-      persistNotes(user.id, notesRef.current).catch(err => {
+      persistNotes(user.id, notesRef.current, farmSync()).catch(err => {
         console.error("[DB] notes flush failed:", err);
       });
     };
@@ -762,12 +860,50 @@ export default function App() {
     return () => window.removeEventListener("pagehide", flush);
   }, [user?.id, user?.isGuest]); // eslint-disable-line react-hooks/exhaustive-deps -- flush reads the latest refs; user identity changes more often than id
 
+  useEffect(() => {
+    if (!user || user.isGuest) return undefined;
+    const reloadIfNewer = async () => {
+      if (!initialLoadDone.current || pendingSaves.current > 0) return;
+      try {
+        const newest = await readFarmWatermark(user.id);
+        if (newest && newest > (Number(lastLoadedAt.current) || 0)) {
+          await farmSync().onStaleData();
+        }
+      } catch (err) {
+        console.error("[DB] farm refresh failed:", err);
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") reloadIfNewer();
+    };
+    let channel = null;
+    try {
+      channel = new BroadcastChannel(FARM_SYNC_CHANNEL);
+      farmChannelRef.current = channel;
+      channel.onmessage = (event) => {
+        if (event?.data?.userId && event.data.userId !== user.id) return;
+        reloadIfNewer();
+      };
+    } catch {
+      channel = null;
+    }
+    window.addEventListener("focus", reloadIfNewer);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", reloadIfNewer);
+      document.removeEventListener("visibilitychange", onVisible);
+      channel?.close();
+      if (farmChannelRef.current === channel) farmChannelRef.current = null;
+    };
+  }, [user?.id, user?.isGuest]); // eslint-disable-line react-hooks/exhaustive-deps -- refresh uses latest refs
+
   // Mirror loadDone into the ref AFTER all persist effects run (effects fire in source order).
   // This ensures persist effects see initialLoadDone.current === false on the first post-load
   // render and skip it; subsequent renders from user edits see true and persist normally.
   useEffect(() => {
     initialLoadDone.current = loadDone;
-  }, [loadDone]);
+    ignoreRemotePersist.current = false;
+  }, [loadDone, animals, pastures, notes, gestations, offspring, pastureFeedLogs]);
 
   useEffect(() => {
     if (!user || user.isGuest) return;
@@ -839,6 +975,14 @@ export default function App() {
     return <Auth onLogin={() => {}} onContinueAsGuest={() => setUser(GUEST_USER)} />;
   }
 
+  if (!loadDone && !user?.isGuest) {
+    return (
+      <div style={{ minHeight: "100vh", background: "var(--cream)", display: "flex", alignItems: "center", justifyContent: "center", padding: "24px" }}>
+        <p style={{ color: "var(--ink2)", fontSize: "16px", fontWeight: 600 }}>Loading your farm data…</p>
+      </div>
+    );
+  }
+
   if (loadError) {
     return (
       <div style={{ minHeight: "100vh", background: "var(--cream)", display: "flex", alignItems: "center", justifyContent: "center", padding: "24px" }}>
@@ -876,7 +1020,7 @@ export default function App() {
       {tab === "sales"     && <TabErrorBoundary key="sales" setTab={setTab}><Sales animals={animals} setAnimals={setAnimals} loadSales={loadSales} setLoadSales={setLoadSales} haySales={haySales} expenses={expenses} settings={settings} contacts={contacts} supabase={supabase} userId={user?.id} isProUser={isProUser} setShowUpgradeModal={setShowUpgradeModal} /></TabErrorBoundary>}
       {tab === "tasks"     && <TabErrorBoundary key="tasks" setTab={setTab}><Tasks tasks={tasks} setTasks={setTasks} animals={animals} gestations={gestations} offspring={offspring} pastures={pastures} setTab={setTab} /></TabErrorBoundary>}
       {tab === "weaning"   && <TabErrorBoundary key="weaning" setTab={setTab}><Weaning animals={animals} setAnimals={setAnimals} offspring={offspring} setOffspring={setOffspring} setViewingAnimal={setViewingAnimal} setTab={setTab} /></TabErrorBoundary>}
-      {tab === "hay"       && <TabErrorBoundary key="hay" setTab={setTab}><HayInventory hayLots={hayLots} setHayLots={setHayLots} hayLogs={hayLogs} setHayLogs={setHayLogs} user={user} pastures={pastures} animals={animals} pastureFeedLogs={pastureFeedLogs} hayHarvestMoves={hayHarvestMoves} setHayHarvestMoves={setHayHarvestMoves} isProUser={isProUser} setShowUpgradeModal={setShowUpgradeModal} /></TabErrorBoundary>}
+      {tab === "hay"       && <TabErrorBoundary key="hay" setTab={setTab}><HayInventory hayLots={hayLots} setHayLots={setHayLots} hayLogs={hayLogs} setHayLogs={setHayLogs} user={user} pastures={pastures} animals={animals} pastureFeedLogs={pastureFeedLogs} hayHarvests={hayHarvests} hayHarvestMoves={hayHarvestMoves} setHayHarvestMoves={setHayHarvestMoves} isProUser={isProUser} setShowUpgradeModal={setShowUpgradeModal} /></TabErrorBoundary>}
       {tab === "hayProduction" && <TabErrorBoundary key="hayProduction" setTab={setTab}><HayProduction hayHarvests={hayHarvests} setHayHarvests={setHayHarvests} hayHarvestMoves={hayHarvestMoves} setHayHarvestMoves={setHayHarvestMoves} haySales={haySales} setHaySales={setHaySales} hayLots={hayLots} setHayLots={setHayLots} hayLogs={hayLogs} setHayLogs={setHayLogs} pastures={pastures} animals={animals} user={user} /></TabErrorBoundary>}
       {tab === "help"      && <TabErrorBoundary key="help" setTab={setTab}><Help onBack={() => setTab("settings")} /></TabErrorBoundary>}
       {tab === "settings"  && <TabErrorBoundary key="settings" setTab={setTab}><Settings settings={settings} setSettings={setSettings} contacts={contacts} setContacts={setContacts} onLogout={isGuest ? () => setUser(null) : () => supabase.auth.signOut()} setTab={setTab} /></TabErrorBoundary>}

@@ -2,9 +2,10 @@
 import { supabase } from '../supabase';
 import { DEFAULT_SETTINGS, DEFAULT_TAB_VISIBILITY } from './constants';
 import { expenseVendorPayee, mergeLegacyExpenseVendors } from './expenseVendor.js';
-import { animalRowsAreStale, maxUpdatedAt } from './animalSaveStale.js';
+import { maxUpdatedAt } from './animalSaveStale.js';
+import { commitFarmSave, newestFarmUpdatedAt } from './farmSync.js';
 
-export { animalRowsAreStale, maxUpdatedAt };
+export { maxUpdatedAt };
 
 // ── LOAD ──────────────────────────────────────────────────────────────────────
 
@@ -36,6 +37,7 @@ export async function loadAllData(userId) {
       settingsRow, offspringRawData,
     }),
     animalsUpdatedAt: maxUpdatedAt(animalsRows),
+    farmUpdatedAt: newestFarmUpdatedAt([animalsRows, pastureRows, notesRows, gestRows, feedLogRows]),
   });
 }
 
@@ -85,6 +87,7 @@ async function loadAllDataFallback(userId) {
       settingsRow, offspringRawData: offspringRaw?.data,
     }),
     animalsUpdatedAt: maxUpdatedAt(animalsRows),
+    farmUpdatedAt: newestFarmUpdatedAt([animalsRows, pastureRows, notesRows, gestRows, feedLogRows]),
   });
 }
 
@@ -315,27 +318,68 @@ async function syncRows(table, userId, rows, idField = 'id', softDelete = false)
   }
 }
 
+async function newestTableUpdatedAt(table, userId, liveOnly = false) {
+  let query = supabase
+    .from(table)
+    .select('updated_at')
+    .eq('user_id', userId)
+    .order('updated_at', { ascending: false })
+    .limit(1);
+  if (liveOnly) query = query.is('deleted_at', null);
+  const { data, error } = await query.maybeSingle();
+  if (error) {
+    console.error(`[DB] ${table} stale check error:`, error);
+    throw error;
+  }
+  return data;
+}
+
+export async function readFarmWatermark(userId) {
+  return fetchFarmUpdatedAt(userId);
+}
+
+export async function fetchFarmUpdatedAt(userId) {
+  const [animals, pastures, notes, gestations, feedLogs, offspring] = await Promise.all([
+    newestTableUpdatedAt('animals', userId, true),
+    newestTableUpdatedAt('pastures', userId),
+    newestTableUpdatedAt('notes', userId, true),
+    newestTableUpdatedAt('gestations', userId, true),
+    newestTableUpdatedAt('pasture_feed_logs', userId),
+    supabase.from('user_data').select('updated_at').eq('user_id', userId).eq('key', 'offspring').maybeSingle(),
+  ]);
+  if (offspring.error) {
+    console.error('[DB] offspring stale check error:', offspring.error);
+    throw offspring.error;
+  }
+  return newestFarmUpdatedAt([[animals, pastures, notes, gestations, feedLogs, offspring.data]]);
+}
+
+async function assertFarmNotStale(userId, { onStaleData, lastLoadedAt } = {}) {
+  if (onStaleData == null || lastLoadedAt == null) return false;
+  const newest = await readFarmWatermark(userId);
+  const decision = await commitFarmSave({
+    serverWatermark: newest,
+    loadedWatermark: lastLoadedAt,
+    write: async () => {},
+  });
+  // A matching watermark is this tab's own loaded or written data and must save.
+  // A newer server watermark means another tab saved first.
+  if (decision.skipped) {
+    console.warn('[DB] external farm change detected — skipping save, reloading');
+    await onStaleData();
+    return true;
+  }
+  return false;
+}
+
 export async function persistAnimals(userId, animals, { onStaleData, lastLoadedAt } = {}) {
-  if (onStaleData != null && lastLoadedAt != null) {
-    const { data: newest, error: newestErr } = await supabase
-      .from('animals')
-      .select('updated_at')
-      .eq('user_id', userId)
-      .order('updated_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (newestErr) {
-      console.error('[DB] persistAnimals stale check error:', newestErr);
-      throw newestErr;
-    }
-    // Compare against the updated_at we last loaded or wrote. Comparing with
-    // Date.now() treated this tab's own save as an external change, skipped the
-    // write, and reloaded the previous animal rows.
-    if (animalRowsAreStale(newest?.updated_at, lastLoadedAt)) {
-      console.warn('[DB] persistAnimals: external change detected — skipping save, reloading');
-      await onStaleData();
-      return { skipped: true };
-    }
+  if (await assertFarmNotStale(userId, { onStaleData, lastLoadedAt })) {
+    return { skipped: true };
+  }
+  // Re-check immediately before the upsert so a write that landed during row
+  // mapping cannot be overwritten by this tab's older snapshot.
+  if (await assertFarmNotStale(userId, { onStaleData, lastLoadedAt })) {
+    return { skipped: true };
   }
 
   const writtenAt = new Date().toISOString();
@@ -386,7 +430,8 @@ export async function persistTasks(userId, tasks) {
   await syncRows('tasks', userId, rows);
 }
 
-export async function persistGestations(userId, gestations) {
+export async function persistGestations(userId, gestations, sync = {}) {
+  if (await assertFarmNotStale(userId, sync)) return { skipped: true };
   const rows = gestations.map(g => ({
     id: g.id, user_id: userId, animal_id: g.animalId ?? null,
     sire: g.sire ?? null, notes: g.notes ?? null, status: g.status ?? null,
@@ -410,7 +455,9 @@ export async function persistGestations(userId, gestations) {
     updated_at: new Date().toISOString(),
     deleted_at: null,
   }));
+  const writtenAt = rows[0]?.updated_at || new Date().toISOString();
   await syncRows('gestations', userId, rows, 'id', true);
+  return { skipped: false, updatedAt: new Date(writtenAt).getTime() };
 }
 
 export async function persistContacts(userId, contacts) {
@@ -467,17 +514,21 @@ export async function persistLoadSales(userId, loadSales) {
   await syncRows('load_sales', userId, rows);
 }
 
-export async function persistNotes(userId, notes) {
+export async function persistNotes(userId, notes, sync = {}) {
+  if (await assertFarmNotStale(userId, sync)) return { skipped: true };
   const rows = notes.map(n => ({
     id: n.id, user_id: userId, title: n.title ?? null, body: n.body ?? null,
     date: n.date || null, animal_id: n.animalId ?? null,
     movement_id: n.movementId ?? null, updated_at: new Date().toISOString(),
     deleted_at: null,
   }));
+  const writtenAt = rows[0]?.updated_at || new Date().toISOString();
   await syncRows('notes', userId, rows, 'id', true);
+  return { skipped: false, updatedAt: new Date(writtenAt).getTime() };
 }
 
-export async function persistPastures(userId, pastures, baleCounts = {}) {
+export async function persistPastures(userId, pastures, baleCounts = {}, sync = {}) {
+  if (await assertFarmNotStale(userId, sync)) return { skipped: true };
   const counts = baleCounts && typeof baleCounts === "object" ? baleCounts : {};
   const rows = (pastures || []).filter(Boolean).map(name => ({
     id: `${userId}-${name}`, user_id: userId, name,
@@ -486,10 +537,13 @@ export async function persistPastures(userId, pastures, baleCounts = {}) {
       : null,
     updated_at: new Date().toISOString(),
   }));
+  const writtenAt = rows[0]?.updated_at || new Date().toISOString();
   await syncRows('pastures', userId, rows);
+  return { skipped: false, updatedAt: new Date(writtenAt).getTime() };
 }
 
-export async function persistPastureFeedLogs(userId, pastureFeedLogs) {
+export async function persistPastureFeedLogs(userId, pastureFeedLogs, sync = {}) {
+  if (await assertFarmNotStale(userId, sync)) return { skipped: true };
   const rows = [];
   for (const [pastureName, logs] of Object.entries(pastureFeedLogs)) {
     if (!Array.isArray(logs)) continue;
@@ -505,7 +559,9 @@ export async function persistPastureFeedLogs(userId, pastureFeedLogs) {
       });
     }
   }
+  const writtenAt = rows[0]?.updated_at || new Date().toISOString();
   await syncRows('pasture_feed_logs', userId, rows);
+  return { skipped: false, updatedAt: new Date(writtenAt).getTime() };
 }
 
 export async function persistSettings(userId, settings) {
@@ -545,7 +601,8 @@ export async function loadBillsOfSale(supabase, userId) {
   return data || [];
 }
 
-export async function persistOffspring(userId, offspring) {
+export async function persistOffspring(userId, offspring, sync = {}) {
+  if (await assertFarmNotStale(userId, sync)) return { skipped: true };
   const { error } = await supabase.from('user_data').upsert(
     { user_id: userId, key: 'offspring', data: offspring },
     { onConflict: 'user_id,key' }
@@ -554,6 +611,7 @@ export async function persistOffspring(userId, offspring) {
     console.error('[DB] offspring upsert error:', error);
     throw error;
   }
+  return { skipped: false, updatedAt: await fetchFarmUpdatedAt(userId) || Date.now() };
 }
 
 // ── HAY INVENTORY ─────────────────────────────────────────────────────────────

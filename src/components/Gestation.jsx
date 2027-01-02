@@ -1,8 +1,8 @@
 import { useState, useEffect, useMemo } from "react";
 import { SPECIES, HEAT_CYCLE_DAYS_BY_SPECIES, HEAT_CYCLE_DAYS_DEFAULT } from "../lib/constants.js";
-import { getAnimalName, fmt, dueDate, dueDateRangeFromSingleDate, progress, fmtDueRange, fmtExposure, daysUntilDue, isOverdue, formatGestationDaysRemaining, breedingDateForProgress, getOffspringTerm, isFemale, getBreedingMalesForSpecies, getAgeBasedSexTerm, parseDateSafe, currentBreedingGestations } from "../lib/helpers.js";
+import { getAnimalName, fmt, dueDate, dueDateRangeFromSingleDate, progress, fmtDueRange, fmtExposure, daysUntilDue, isOverdue, formatGestationDaysRemaining, breedingDateForProgress, getOffspringTerm, getOffspringDefaultSex, isFemale, getBreedingMalesForSpecies, getAgeBasedSexTerm, parseDateSafe, currentBreedingGestations } from "../lib/helpers.js";
 import { sanitizeDate, sanitizeBirthDate, todayLocalISODate, localISODateFromDate } from "../lib/dateUtils.js";
-import { reopenGestationAfterDeliveryDelete } from "../lib/calvingSync.js";
+import { calfAnimalFromDelivery, reopenGestationAfterDeliveryDelete } from "../lib/calvingSync.js";
 import { Card, Btn, Input, Select, Textarea, SectionTitle, ProgressBar, Badge } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 import { activePregnancyForAnimal, findGestationConflict } from "../lib/breedingSave.js";
@@ -76,6 +76,9 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
     outcome: "live",
     offspringCount: 1,
     birthWeight: "",
+    name: "",
+    tag: "",
+    sex: "",
     notes: "",
   });
   const [activeSort, setActiveSort] = useState("dueSoonest");
@@ -318,16 +321,20 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
       });
     }
 
+    const calfId = (!isEdit && !stillborn && count === 1 && mother) ? `${gestationId}-calf` : (isEdit ? g?.calf?.animalId : undefined);
+    const calfName = deliveryForm.name?.trim() || undefined;
+    const calfTag = deliveryForm.tag?.trim() || undefined;
+    const calfSex = deliveryForm.sex?.trim() || (mother ? getOffspringDefaultSex(mother.species) : undefined);
     const calfData = {
       stillborn,
       offspringCount: count,
       birthWeight: birthWeightVal,
       notes: deliveryForm.notes?.trim() || undefined,
       recordedAt: new Date().toISOString(),
-      ...(isEdit && g?.calf?.animalId && !stillborn && { animalId: g.calf.animalId }),
-      ...(isEdit && g?.calf?.name !== undefined && { name: g.calf.name }),
-      ...(isEdit && g?.calf?.tag !== undefined && { tag: g.calf.tag }),
-      ...(isEdit && g?.calf?.sex !== undefined && { sex: g.calf.sex }),
+      ...(calfId && !stillborn && { animalId: calfId }),
+      ...(calfName && { name: calfName }),
+      ...(calfTag && { tag: calfTag }),
+      ...(calfSex && { sex: calfSex }),
       ...(isEdit && g?.calf?.weaningDate !== undefined && { weaningDate: g.calf.weaningDate }),
     };
 
@@ -357,7 +364,43 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
     setEditingCalfGestationId(null);
     setDeliveryForm({ deliveryDate: todayLocalISODate(), outcome: "live", offspringCount: 1, birthWeight: "", notes: "" });
 
-    if (!stillborn && count > 0 && mother) {
+    if (!isEdit && !stillborn && count === 1 && mother && setAnimals && calfId) {
+      const activeAnimals = (animals ?? []).filter(a => !(a.sale && a.sale.dateSold) && !a.butchered && !a.deceased && !a.transfer);
+      if (!isProUser && activeAnimals.length >= 20) {
+        if (setShowUpgradeModal) setShowUpgradeModal(true);
+        return;
+      }
+      const calfAnimal = calfAnimalFromDelivery({
+        id: calfId,
+        mother,
+        name: calfName,
+        tag: calfTag,
+        sex: calfSex,
+        dob: deliveryDate,
+        birthWeight: birthWeightVal,
+      });
+      setAnimals(prev => [...(prev ?? []), calfAnimal]);
+      if (setOffspring) {
+        setOffspring(prev => {
+          const list = prev?.[mother.id] ?? [];
+          return {
+            ...prev,
+            [mother.id]: [...list, {
+              id: calfId,
+              motherId: mother.id,
+              name: calfName,
+              tag: calfTag,
+              sex: calfSex,
+              species: mother.species,
+              dob: deliveryDate,
+              birthWeight: birthWeightVal,
+              stillborn: false,
+              createdAt: new Date().toISOString(),
+            }],
+          };
+        });
+      }
+    } else if (!stillborn && count > 0 && mother) {
       if (count > 1 && setAnimals) {
         const termLower = getOffspringTerm(mother.species).toLowerCase();
         const plural = termLower === "calf" ? "calves" : termLower === "puppy" ? "puppies" : termLower + "s";
@@ -521,7 +564,7 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
           <div className="hl-form-grid-3" style={{ marginBottom: "14px" }}>
             <Select label="Animal (Dam) *" value={form.animalId} onChange={e => setForm(p => ({ ...p, animalId: e.target.value }))}>
               <option value="">— Select —</option>
-              {females.filter(a => a.species !== "Mule").map(a => <option key={a.id} value={a.id}>{getAnimalName(a)} ({a.species})</option>)}
+              {activeFemales.filter(a => a.species !== "Mule").map(a => <option key={a.id} value={a.id}>{getAnimalName(a)} ({a.species})</option>)}
             </Select>
             {!form.runningWithBull ? (
               <DateInputWithValidation label="Breeding Date *" breedingDueTwoDigitYear value={form.breedingDate} onValueChange={v => setForm(p => ({ ...p, breedingDate: v }))} />
@@ -605,6 +648,12 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
               </div>
               <Input label="Number of offspring" type="number" min={1} max={20} value={deliveryForm.offspringCount} onChange={e => setDeliveryForm(p => ({ ...p, offspringCount: e.target.value }))} />
               <Input label="Birth weight (lbs, if known)" type="number" value={deliveryForm.birthWeight} onChange={e => setDeliveryForm(p => ({ ...p, birthWeight: e.target.value }))} placeholder="e.g. 85" />
+              {deliveryForm.outcome === "live" && Number(deliveryForm.offspringCount || 1) === 1 && (
+                <>
+                  <Input label={`${getOffspringTerm(animal?.species)} name`} value={deliveryForm.name || ""} onChange={e => setDeliveryForm(p => ({ ...p, name: e.target.value }))} placeholder="Optional" />
+                  <Input label="Tag" value={deliveryForm.tag || ""} onChange={e => setDeliveryForm(p => ({ ...p, tag: e.target.value }))} placeholder="Optional" />
+                </>
+              )}
             </div>
             <Textarea label="Notes" value={deliveryForm.notes} onChange={e => setDeliveryForm(p => ({ ...p, notes: e.target.value }))} rows={2} />
             <div className="hl-card-actions" style={{ display: "flex", gap: "10px", marginTop: "16px" }}>

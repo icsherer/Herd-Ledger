@@ -248,7 +248,10 @@ export function formatCompactDollar(n) {
 
 export function getCanonicalPastureNames(animals, pastures) {
   const byLower = new Map();
-  [...(pastures || []), ...(animals || []).flatMap(a => (a.movements || []).map(m => m.pastureName)).filter(Boolean)].forEach(n => {
+  // Only the current assignment can introduce a pasture that is missing from
+  // the saved list. Historical movement names must not bring a deleted pasture back.
+  const currentNames = (animals || []).map(a => a.movements?.[0]?.pastureName).filter(Boolean);
+  [...(pastures || []), ...currentNames].forEach(n => {
     const key = (n || "").trim().toLowerCase();
     if (key && !byLower.has(key)) byLower.set(key, (n || "").trim());
   });
@@ -336,6 +339,44 @@ export function feederDaysOnFeed(startDateStr) {
   const start = new Date(startDateStr + "T12:00:00").getTime();
   const now = Date.now();
   return Math.max(0, Math.floor((now - start) / 86400000));
+}
+
+/** Days between the first and last weight. Same-day weights return 0 so ADG is skipped. */
+export function weightSpanDays(weights) {
+  const sorted = [...(weights || [])].filter(w => w?.date).sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  if (sorted.length < 2) return 0;
+  const days = (new Date(sorted[sorted.length - 1].date) - new Date(sorted[0].date)) / 86400000;
+  return Number.isFinite(days) && days > 0 ? days : 0;
+}
+
+export function offspringForDam(damId, offspring, animals) {
+  const fromMap = (offspring && offspring[damId]) || [];
+  const seen = new Set(fromMap.map(child => child.id));
+  const linked = (animals || [])
+    .filter(animal => (animal.damId || animal.motherId) === damId && !seen.has(animal.id))
+    .map(animal => ({
+      id: animal.id,
+      name: animal.name,
+      tag: animal.tag,
+      sex: animal.sex,
+      species: animal.species,
+      dob: animal.dob,
+      stillborn: false,
+      birthWeight: animal.birthWeight,
+    }));
+  return [...fromMap, ...linked];
+}
+
+export function fertilitySummaryForDam(damId, { offspring, animals, gestations } = {}) {
+  const kids = offspringForDam(damId, offspring, animals);
+  const gestationCount = (gestations || []).filter(g => g.animalId === damId).length;
+  const birthDays = new Set(kids.map(child => child.dob).filter(Boolean));
+  return {
+    totalPregnancies: gestationCount || birthDays.size || (kids.length ? 1 : 0),
+    liveBirths: kids.filter(child => !child.stillborn).length,
+    stillbornCount: kids.filter(child => child.stillborn).length,
+    offspringCount: kids.length,
+  };
 }
 
 /** Estimated current weight from ADG (last two weights, extrapolated to now). Returns null if not enough data. */

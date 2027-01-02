@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { SPECIES, PASTURE_SPECIES, INTACT_MALE_TERM_BY_SPECIES } from "../lib/constants.js";
-import { getAnimalName, fmt, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, pastureNameEq, getCanonicalPastureNames, resolvePastureName, dueDateRangeFromSingleDate, feederDaysOnFeed, displaySex, isBreedingMale, getLatestWeightForAnimal } from "../lib/helpers.js";
+import { getAnimalName, fmt, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, pastureNameEq, getCanonicalPastureNames, resolvePastureName, dueDateRangeFromSingleDate, feederDaysOnFeed, displaySex, isBreedingMale, getLatestWeightForAnimal, leaveCurrentPasture, unassignAnimalsFromPasture, renamePastureOnAnimals, renamePastureKey } from "../lib/helpers.js";
 import { Card, Btn, Input, PastureCombo, SectionTitle, Select, Textarea } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
@@ -33,6 +33,8 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
   const [trueUpPasture, setTrueUpPasture] = useState(null);
   const [trueUpValue, setTrueUpValue] = useState("");
   const [deletePastureConfirm, setDeletePastureConfirm] = useState(null); // pasture name to delete
+  const [renamePasture, setRenamePasture] = useState(null);
+  const [renameValue, setRenameValue] = useState("");
   const [expandedPastures, setExpandedPastures] = useState(new Set());
 
   function countIntactMalesBySpecies(animalList) {
@@ -109,6 +111,26 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
     setPastures(prev => [...(prev || []), name].sort((a, b) => a.localeCompare(b)));
     setNewPastureName("");
     setShowAddPasture(false);
+  }
+
+  function submitRenamePasture() {
+    const from = renamePasture;
+    const to = (renameValue || "").trim();
+    if (!from || !to) {
+      window.alert("Enter a pasture name.");
+      return;
+    }
+    const canonical = getCanonicalPastureNames(animals, pastures);
+    if (canonical.some(name => pastureNameEq(name, to) && !pastureNameEq(name, from))) {
+      window.alert("A pasture with that name already exists.");
+      return;
+    }
+    setPastures(prev => (prev || []).map(name => pastureNameEq(name, from) ? to : name).sort((a, b) => a.localeCompare(b)));
+    setAnimals(prev => renamePastureOnAnimals(prev, from, to));
+    setPastureFeedLogs?.(prev => renamePastureKey(prev, from, to));
+    setPastureBaleCounts?.(prev => renamePastureKey(prev, from, to));
+    setRenamePasture(null);
+    setRenameValue("");
   }
 
   function getFeedLog(pastureName) {
@@ -558,6 +580,19 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
       )}
 
 
+      {renamePasture && (
+        <div className="hl-modal-overlay" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }} onClick={() => setRenamePasture(null)}>
+          <Card style={{ maxWidth: "440px", width: "100%", margin: "20px", padding: "24px" }} onClick={e => e.stopPropagation()}>
+            <div style={{ fontFamily: "'Playfair Display'", fontSize: "18px", fontWeight: 600, marginBottom: "12px" }}>Rename pasture</div>
+            <Input label="Pasture name" value={renameValue} onChange={e => setRenameValue(e.target.value)} />
+            <div style={{ display: "flex", gap: "10px", marginTop: "16px" }}>
+              <Btn onClick={submitRenamePasture}>Save</Btn>
+              <Btn variant="secondary" onClick={() => setRenamePasture(null)}>Cancel</Btn>
+            </div>
+          </Card>
+        </div>
+      )}
+
       {deletePastureConfirm && (
         <div className="hl-modal-overlay" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }} onClick={() => setDeletePastureConfirm(null)}>
           <Card style={{ maxWidth: "440px", width: "100%", margin: "20px", padding: "24px", borderLeft: "4px solid var(--danger2)" }} onClick={e => e.stopPropagation()}>
@@ -571,11 +606,14 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
             <div style={{ display: "flex", gap: "10px" }}>
               <Btn onClick={() => {
                 const removed = deletePastureConfirm;
-                setPastures(prev => (prev || []).filter(p => p !== removed));
+                setAnimals(prev => unassignAnimalsFromPasture(prev, removed, todayLocalISODate()));
+                setPastures(prev => (prev || []).filter(p => !pastureNameEq(p, removed)));
                 setPastureBaleCounts?.(prev => {
-                  if (!prev || prev[removed] == null) return prev;
+                  if (!prev) return prev;
                   const next = { ...prev };
-                  delete next[removed];
+                  for (const key of Object.keys(next)) {
+                    if (pastureNameEq(key, removed)) delete next[key];
+                  }
                   return next;
                 });
                 setDeletePastureConfirm(null);
@@ -733,6 +771,9 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
                             {label}
                           </button>
                         ))}
+                        <button type="button" onClick={() => { setRenamePasture(pastureName); setRenameValue(pastureName); }} style={{ fontSize: "13px", padding: "6px 12px", borderRadius: "99px", border: "1px solid var(--cream3)", background: "#fff", color: "var(--ink)", cursor: "pointer", fontFamily: "inherit" }}>
+                          Rename
+                        </button>
                         <button type="button" onClick={() => setDeletePastureConfirm(pastureName)} style={{ fontSize: "13px", padding: "6px 12px", borderRadius: "99px", border: "none", background: "none", color: "#b94040", cursor: "pointer", fontFamily: "inherit" }}>
                           🗑 Delete
                         </button>
@@ -771,11 +812,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
                             type="button"
                             onClick={e => {
                               e.stopPropagation();
-                              const movements = a.movements || [];
-                              const removed = movements[0];
-                              const next = movements.slice(1);
-                              if (removed?.movementId && setNotes) setNotes(prev => prev.filter(n => n.movementId !== removed.movementId));
-                              setAnimals(prev => prev.map(an => (an.id === a.id ? { ...an, movements: next } : an)));
+                              setAnimals(prev => prev.map(an => (an.id === a.id ? leaveCurrentPasture(an, todayLocalISODate()) : an)));
                             }}
                             style={{ fontSize: "12px", color: "var(--muted)", background: "none", border: "none", cursor: "pointer", textDecoration: "underline", flexShrink: 0 }}
                             title="Remove from pasture"

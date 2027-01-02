@@ -5,7 +5,9 @@ import {
   applyHayLogEdit,
   applyPastPastureFeedings,
   applyPastureHayFeed,
+  deliveredQuantityForLot,
   displayHayLogNotes,
+  hayYearlyTotals,
   inventoryTotals,
   lotFromEditForm,
   lotToEditForm,
@@ -616,5 +618,101 @@ describe("count baseline vs past pasture feedings", () => {
       pastureName: "North",
     });
     assert.equal(inventoryTotals(deleted.hayLots).roundBales, 30);
+  });
+});
+
+describe("delivery display and yearly totals", () => {
+  const lots = [
+    { id: "lot-22", type: "Hay", baleType: "round", quantity: 22, weightPerBale: 1200, costPerBale: 46.75, createdAt: "2026-06-02T00:00:00Z" },
+    { id: "lot-11a", type: "Hay", baleType: "round", quantity: 11, weightPerBale: 1200, costPerBale: 46.75, createdAt: "2026-06-03T00:00:00Z" },
+    { id: "lot-33", type: "Hay", baleType: "round", quantity: 33, weightPerBale: 1200, costPerBale: 46.75, createdAt: "2026-06-19T00:00:00Z" },
+    { id: "lot-11b", type: "Hay", baleType: "round", quantity: 11, weightPerBale: 1200, costPerBale: 46.75, createdAt: "2026-12-14T00:00:00Z" },
+  ];
+  const logs = [
+    { id: "d1", lotId: "lot-22", action: "delivery", quantity: 22, date: "2026-06-02" },
+    { id: "d2", lotId: "lot-11a", action: "delivery", quantity: 11, date: "2026-06-03" },
+    { id: "d3", lotId: "lot-33", action: "delivery", quantity: 33, date: "2026-06-19" },
+    { id: "d4", lotId: "lot-11b", action: "delivery", quantity: 11, date: "2026-12-14" },
+  ];
+
+  it("keeps each delivery at the original amount after feeding, usage, and a count update", () => {
+    const fed = applyPastureHayFeed({
+      hayLots: lots,
+      hayLogs: logs,
+      feedEntry: { id: "feed-1", feedType: "Round Bale", quantity: 2, date: "2026-12-20" },
+      pastureName: "North",
+      createId: () => "usage-1",
+    });
+    assert.equal(deliveredQuantityForLot(fed.hayLots.find(lot => lot.id === "lot-22"), fed.hayLogs), 22);
+    assert.equal(inventoryTotals(fed.hayLots).roundBales, 75);
+    assert.equal(fed.hayLogs.find(log => log.id === "d1").quantity, 22);
+
+    const usedLots = fed.hayLots.map(lot => lot.id === "lot-11b" ? { ...lot, quantity: 9 } : lot);
+    const usedLogs = [{ id: "usage-manual", lotId: "lot-11b", action: "usage", quantity: 2, date: "2026-12-22" }, ...fed.hayLogs];
+    assert.equal(deliveredQuantityForLot(usedLots.find(lot => lot.id === "lot-11b"), usedLogs), 11);
+
+    const counted = applyBaleCountUpdate({
+      hayLots: usedLots,
+      hayLogs: usedLogs,
+      pastureFeedLogs: { North: [{ id: "feed-1", feedType: "Round Bale", quantity: 2, date: "2026-12-20" }] },
+      baleType: "round",
+      targetCount: 30,
+      today: "2027-01-01",
+      createId: () => "count-1",
+    });
+    for (const lot of lots) {
+      assert.equal(deliveredQuantityForLot(counted.hayLots.find(item => item.id === lot.id), usedLogs), lot.quantity);
+    }
+    assert.equal(inventoryTotals(counted.hayLots).roundBales, 30);
+  });
+
+  it("counts yearly delivered and used without counting a linked pasture feeding twice", () => {
+    const pastureFeedLogs = {
+      North: [
+        { id: "feed-1", feedType: "Hay Bale", quantity: 4, date: "2026-07-01" },
+        { id: "feed-2", feedType: "Round Bale", quantity: 3, date: "2026-12-20" },
+      ],
+    };
+    const linked = applyPastureHayFeed({
+      hayLots: lots,
+      hayLogs: logs,
+      feedEntry: pastureFeedLogs.North[1],
+      pastureName: "North",
+      createId: () => "usage-linked",
+    });
+    const hayLogs = [
+      { id: "usage-manual", lotId: "lot-11b", action: "usage", quantity: 2, date: "2026-12-22" },
+      ...linked.hayLogs,
+    ];
+    const totals = hayYearlyTotals({ hayLots: linked.hayLots, hayLogs, pastureFeedLogs, year: "2026" });
+    assert.equal(totals.deliveredRound, 77);
+    assert.equal(totals.deliveredSquare, 0);
+    assert.equal(totals.usedRound, 9);
+    assert.equal(totals.usedTotal, 9);
+
+    const prior = hayYearlyTotals({ hayLots: linked.hayLots, hayLogs, pastureFeedLogs, year: "2025" });
+    assert.equal(prior.deliveredTotal, 0);
+    assert.equal(prior.usedTotal, 0);
+  });
+
+  it("counts a baselined pasture feeding once and ignores the zero-quantity marker", () => {
+    const feeding = { id: "feed-old", feedType: "Round Bale", quantity: 5, date: "2026-11-01" };
+    const counted = applyBaleCountUpdate({
+      hayLots: lots,
+      hayLogs: logs,
+      pastureFeedLogs: { North: [feeding] },
+      baleType: "round",
+      targetCount: 30,
+      today: "2027-01-01",
+      createId: () => "baseline-1",
+    });
+    const totals = hayYearlyTotals({
+      hayLots: counted.hayLots,
+      hayLogs: [...counted.newLogs, ...logs],
+      pastureFeedLogs: { North: [feeding] },
+      year: "2026",
+    });
+    assert.equal(totals.usedRound, 5);
+    assert.equal(deliveredQuantityForLot(counted.hayLots.find(lot => lot.id === "lot-33"), logs), 33);
   });
 });

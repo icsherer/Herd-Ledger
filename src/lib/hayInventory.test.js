@@ -6,7 +6,10 @@ import {
   applyPastPastureFeedings,
   applyPastureHayFeed,
   deliveredQuantityForLot,
+  baleTypeFromLog,
   displayHayLogNotes,
+  hayUsageQuantityError,
+  stampHayLotOnNotes,
   hayDailyRateFromHistory,
   hayYearlyTotals,
   inventoryTotals,
@@ -137,15 +140,14 @@ describe("applyHayLogEdit", () => {
     assert.equal(result.lot.quantity, 45);
   });
 
-  it("lowers lot quantity when a usage log is increased, without going negative", () => {
+  it("rejects a usage edit that asks for more bales than the lot can cover", () => {
     const result = applyHayLogEdit({
       lot: sampleLot,
       log: usage,
       form: { quantity: "100", date: "2026-06-11", pastureId: "", notes: "" },
       sanitizeDate: (v) => v,
     });
-    assert.equal(result.log.quantity, 50);
-    assert.equal(result.lot.quantity, 0);
+    assert.equal(result, null);
   });
 
   it("restores bales to the lot when a usage quantity is reduced", () => {
@@ -760,5 +762,19 @@ describe("daily rate from last 7 days", () => {
     });
     assert.equal(result.balesFed, 0);
     assert.equal(result.rate, null);
+  });
+});
+
+describe("hay usage limits and deleted lot labels", () => {
+  it("rejects usage above the bales on hand", () => {
+    assert.equal(hayUsageQuantityError(20, 13), "Only 13 bales are available.");
+    assert.equal(hayUsageQuantityError(13, 13), "");
+  });
+
+  it("keeps the bale type on history after the lot is deleted", () => {
+    const notes = stampHayLotOnNotes("QA2 delivery", "Hay", "round");
+    assert.equal(displayHayLogNotes(notes), "QA2 delivery");
+    assert.equal(baleTypeFromLog({ lotId: null, notes }, new Map()), "round");
+    assert.equal(displayHayLogNotes("hayHarvest:223b4958-324e-4953-bac0-293dda0b3579 Moved from QA2 Field"), "Moved from QA2 Field");
   });
 });

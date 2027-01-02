@@ -89,8 +89,37 @@ export function hayLogPastureFeedId(notes) {
 }
 
 export function displayHayLogNotes(notes) {
-  const text = String(notes || "").replace(/^pastureFeed:\S+\s*/, "").trim();
+  const text = String(notes || "")
+    .replace(/^pastureFeed:\S+\s*/, "")
+    .replace(/^hayHarvest:\S+\s*/, "")
+    .replace(/\s*hayLot:[^|\s]+\|\S+\s*$/, "")
+    .trim();
   return text || null;
+}
+
+export function hayLotStamp(type, baleType) {
+  return `hayLot:${type || "Hay"}|${baleType || "square"}`;
+}
+
+export function stampHayLotOnNotes(notes, type, baleType) {
+  const stamp = hayLotStamp(type, baleType);
+  const text = String(notes || "").replace(/\s*hayLot:[^|\s]+\|\S+\s*$/, "").trim();
+  return text ? `${text} ${stamp}` : stamp;
+}
+
+export function baleTypeFromLog(log, lotsById) {
+  const lot = log?.lotId ? lotsById?.get(log.lotId) : null;
+  if (lot?.baleType) return lot.baleType;
+  const match = String(log?.notes || "").match(/hayLot:[^|\s]+\|(\S+)/);
+  return match ? match[1] : undefined;
+}
+
+export function hayUsageQuantityError(quantity, available) {
+  const qty = Number(quantity);
+  const onHand = Number(available) || 0;
+  if (!Number.isFinite(qty) || qty <= 0) return "Enter how many bales were used.";
+  if (qty > onHand) return `Only ${onHand} bale${onHand === 1 ? "" : "s"} ${onHand === 1 ? "is" : "are"} available.`;
+  return "";
 }
 
 export function deliveredQuantityForLot(lot, hayLogs) {
@@ -162,7 +191,7 @@ export function hayUsedTotals({ hayLots, hayLogs, pastureFeedLogs, fromDate, toD
       .filter(log => log.action === "usage" && !isCountBaselineLog(log) && (Number(log.quantity) || 0) > 0);
     if (linked.length > 0) {
       for (const log of linked) {
-        addBaleQty(used, lotsById.get(log.lotId)?.baleType, log.quantity);
+        addBaleQty(used, baleTypeFromLog(log, lotsById), log.quantity);
       }
     } else {
       addBaleQty(used, resolveBaleTypeForFeed(entry.feedType, hayLots), entry.quantity);
@@ -175,7 +204,7 @@ export function hayUsedTotals({ hayLots, hayLogs, pastureFeedLogs, fromDate, toD
     if (!inWindow(log.date)) continue;
     const feedId = hayLogPastureFeedId(log.notes);
     if (feedId && countedFeedIds.has(feedId)) continue;
-    addBaleQty(used, lotsById.get(log.lotId)?.baleType, log.quantity);
+    addBaleQty(used, baleTypeFromLog(log, lotsById), log.quantity);
   }
 
   return {
@@ -197,7 +226,7 @@ export function hayYearlyTotals({ hayLots, hayLogs, pastureFeedLogs, year }) {
 
   for (const log of hayLogs || []) {
     if (log.action !== "delivery" || yearOf(log.date) !== selectedYear) continue;
-    addBaleQty(delivered, lotsById.get(log.lotId)?.baleType, log.quantity);
+    addBaleQty(delivered, baleTypeFromLog(log, lotsById), log.quantity);
   }
 
   const used = hayUsedTotals({ hayLots, hayLogs, pastureFeedLogs, year: selectedYear });
@@ -272,7 +301,8 @@ export function applyHayLogEdit({ lot, log, form, sanitizeDate }) {
     const current = Number(lot.quantity) || 0;
     if (log.action === "usage") {
       const maxUsage = current + oldQty;
-      appliedQty = Math.min(requestedQty, maxUsage);
+      if (requestedQty > maxUsage) return null;
+      appliedQty = requestedQty;
       nextLot = { ...lot, quantity: current + oldQty - appliedQty };
     } else if (log.action === "delivery") {
       const nextQty = current + (requestedQty - oldQty);
@@ -290,6 +320,12 @@ export function applyHayLogEdit({ lot, log, form, sanitizeDate }) {
     pastureId: form.pastureId || null,
     notes: form.notes || null,
   };
+
+  if (nextLot && log.action === "delivery") {
+    const prefix = String(lot?.notes || "").match(/^hayHarvest:\S+/)?.[0];
+    const text = String(form.notes || "").trim();
+    nextLot = { ...nextLot, notes: prefix ? `${prefix}${text ? ` ${text}` : ""}` : (text || null) };
+  }
 
   return { lot: nextLot, log: nextLog };
 }

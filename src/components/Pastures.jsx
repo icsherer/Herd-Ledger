@@ -136,7 +136,23 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
   function getFeedLog(pastureName) {
     if (!pastureName) return [];
     const list = (pastureFeedLogs || {})[pastureName];
-    return Array.isArray(list) ? [...list].sort((a, b) => (b.date || "").localeCompare(a.date || "")) : [];
+    const feed = Array.isArray(list) ? [...list] : [];
+    const linkedFeedIds = new Set(feed.map(entry => String(entry.id)));
+    const hayUsage = (hayLogs || [])
+      .filter(log => log.action === "usage" && log.pastureId === pastureName)
+      .filter(log => {
+        const feedId = String(log.notes || "").match(/^pastureFeed:(\S+)/)?.[1];
+        return !feedId || !linkedFeedIds.has(feedId);
+      })
+      .map(log => ({
+        id: `hay-${log.id}`,
+        date: log.date,
+        feedType: "Hay usage",
+        quantity: log.quantity,
+        notes: log.notes,
+        hayUsage: true,
+      }));
+    return [...feed, ...hayUsage].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
   }
 
   function getFeedSummary(pastureName) {
@@ -879,7 +895,9 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
                                   <td style={{ padding: "8px 10px", whiteSpace: "nowrap" }}>{e.cost != null ? "$" + Number(e.cost).toFixed(2) : "—"}</td>
                                   <td style={{ padding: "8px 10px" }}>{e.daysLasted != null ? e.daysLasted : "—"}</td>
                                   <td style={{ padding: "8px 10px", whiteSpace: "nowrap" }}>
-                                    {isDeleting ? (
+                                    {e.hayUsage ? (
+                                      <span style={{ fontSize: "12px", color: "var(--muted)" }}>From hay inventory</span>
+                                    ) : isDeleting ? (
                                       <>
                                         <span style={{ fontSize: "12px", color: "var(--muted)", marginRight: "8px" }}>Delete this feed entry?</span>
                                         <button type="button" onClick={() => deleteFeedEntry(detailPasture, e)} style={{ fontSize: "12px", fontWeight: 600, color: "var(--red, #c45c26)", background: "none", border: "none", cursor: "pointer", textDecoration: "underline", marginRight: "6px" }}>Yes</button>

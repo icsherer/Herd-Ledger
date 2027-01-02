@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Card, Btn, Input, Select, Textarea, SectionTitle } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 import { sanitizeDate, todayLocalISODate, DATE_WARN_INVALID } from "../lib/dateUtils.js";
-import { formatCompactDollar } from "../lib/helpers.js";
-import { saveHayLot, logHayTransaction, updateHayTransaction, deleteHayLot } from "../lib/db.js";
+import { formatCompactDollar, getCanonicalPastureNames } from "../lib/helpers.js";
+import { saveHayLot, logHayTransaction, updateHayTransaction, deleteHayLot, deleteHayTransaction, deleteHayHarvestMove } from "../lib/db.js";
 import {
   BALE_DEFAULTS,
   applyBaleCountUpdate,
@@ -18,14 +18,16 @@ import {
   hayYearOptions,
   hayDailyRateFromHistory,
   hayYearlyTotals,
+  hayUsageQuantityError,
   inventoryTotals,
   logToEditForm,
   lotFromEditForm,
   lotToEditForm,
   previewPastPastureFeedApply,
+  stampHayLotOnNotes,
 } from "../lib/hayInventory.js";
 
-export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs, user, pastures, pastureFeedLogs = {} }) {
+export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs, user, pastures, animals = [], pastureFeedLogs = {}, hayHarvestMoves = [], setHayHarvestMoves }) {
   const [expandedLotId, setExpandedLotId] = useState(null);
   const [editingLotId, setEditingLotId] = useState(null);
   const [editForm, setEditForm] = useState(null);
@@ -79,7 +81,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
     }
   }
 
-  const pastureOptions = pastures || [];
+  const pastureOptions = getCanonicalPastureNames(animals, pastures);
   const sortedLogs = [...hayLogs]
     .filter(log => !(Number(log.quantity) === 0 && hayLogPastureFeedId(log.notes)))
     .sort((a, b) => (b.date || "").localeCompare(a.date || ""));
@@ -109,6 +111,9 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
     const deliveryDate = sanitizeDate(deliveryForm.date);
     if (!deliveryDate) {
       window.alert(DATE_WARN_INVALID);
+      return;
+    }
+    if (deliveryDate > todayLocalISODate() && !window.confirm("This delivery date is in the future. Save it anyway? Future deliveries still count in current inventory.")) {
       return;
     }
     setSaving(true);
@@ -182,6 +187,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
     });
     if (!result) {
       if (!sanitizeDate(logEditForm.date)) window.alert(DATE_WARN_INVALID);
+      else window.alert("That quantity is more than this lot can cover.");
       return;
     }
     const pastureFeedId = hayLogPastureFeedId(existingLog.notes);
@@ -208,16 +214,20 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
 
   async function handleLogUsage() {
     const qty = Number(usageForm.quantity);
-    if (!qty || qty <= 0) return;
     const lot = hayLots.find(l => l.id === usageLotId);
     if (!lot) return;
+    const usageError = hayUsageQuantityError(qty, lot.quantity);
+    if (usageError) {
+      window.alert(usageError);
+      return;
+    }
     const usageDate = sanitizeDate(usageForm.date);
     if (!usageDate) {
       window.alert(DATE_WARN_INVALID);
       return;
     }
     setSaving(true);
-    const usedQty = Math.min(qty, lot.quantity);
+    const usedQty = qty;
     const updatedLot = { ...lot, quantity: lot.quantity - usedQty };
     const log = {
       id: crypto.randomUUID(),
@@ -247,14 +257,41 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
 
   async function handleDeleteLot(lotId) {
     if (!window.confirm("Delete this lot? Transaction history will be preserved.")) return;
+    const lot = hayLots.find(l => l.id === lotId);
+    const stampedLogs = (hayLogs || [])
+      .filter(log => log.lotId === lotId)
+      .map(log => ({ ...log, notes: stampHayLotOnNotes(log.notes, lot?.type, lot?.baleType) }));
+    const relatedMoves = (hayHarvestMoves || []).filter(move => move.lotId === lotId);
     try {
       if (user && !user.isGuest) {
+        for (const log of stampedLogs) await updateHayTransaction(user.id, log);
+        for (const move of relatedMoves) await deleteHayHarvestMove(user.id, move.id);
         await deleteHayLot(user.id, lotId);
       }
+      setHayLogs(prev => prev.map(log => stampedLogs.find(stamped => stamped.id === log.id) || log));
+      setHayHarvestMoves?.(prev => prev.filter(move => move.lotId !== lotId));
       setHayLots(prev => prev.filter(l => l.id !== lotId));
     } catch (err) {
       console.error("[Hay] delete lot failed:", err);
       window.alert("Could not delete this hay lot. Check your connection and try again.");
+    }
+  }
+
+  async function handleDeleteUsage(log) {
+    if (!log || log.action !== "usage") return;
+    if (!window.confirm("Delete this hay usage and return the bales to inventory?")) return;
+    const lot = log.lotId ? hayLots.find(l => l.id === log.lotId) : null;
+    const restored = lot ? { ...lot, quantity: (Number(lot.quantity) || 0) + (Number(log.quantity) || 0) } : null;
+    try {
+      if (user && !user.isGuest) {
+        if (restored) await saveHayLot(user.id, restored);
+        await deleteHayTransaction(user.id, log.id);
+      }
+      if (restored) setHayLots(prev => prev.map(item => item.id === restored.id ? restored : item));
+      setHayLogs(prev => prev.filter(item => item.id !== log.id));
+    } catch (err) {
+      console.error("[Hay] delete usage failed:", err);
+      window.alert("Could not delete this hay usage. Check your connection and try again.");
     }
   }
 
@@ -757,7 +794,7 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                       {lot.notes && (
                         <div style={{ gridColumn: "1 / -1" }}>
                           <div style={{ fontSize: "0.7rem", color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Notes</div>
-                          <div style={{ color: "var(--ink)", fontSize: "0.9rem" }}>{lot.notes}</div>
+                          <div style={{ color: "var(--ink)", fontSize: "0.9rem" }}>{displayHayLogNotes(lot.notes)}</div>
                         </div>
                       )}
                     </div>
@@ -1080,15 +1117,20 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
                             </div>
                             <div style={{ fontSize: "0.75rem", color: "var(--muted)", marginTop: 2 }}>
                               {log.date || "—"}
-                              {parentLot && ` · ${parentLot.type} ${parentLot.baleType}`}
+                              {(parentLot || /hayLot:/.test(log.notes || "")) && ` · ${parentLot ? `${parentLot.type} ${parentLot.baleType}` : (String(log.notes).match(/hayLot:([^|\s]+)\|(\S+)/) || []).slice(1).join(" ")}`}
                               {log.pastureId && ` · ${log.pastureId}`}
                               {displayHayLogNotes(log.notes) && ` · ${displayHayLogNotes(log.notes)}`}
                             </div>
                             {!isAdjustment && (
-                              <div style={{ marginTop: 8 }}>
+                              <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
                                 <Btn size="sm" variant="brass" onClick={() => startLogEdit(log)}>
                                   Edit
                                 </Btn>
+                                {log.action === "usage" && (
+                                  <Btn size="sm" variant="danger" onClick={() => handleDeleteUsage(log)}>
+                                    Delete
+                                  </Btn>
+                                )}
                               </div>
                             )}
                           </>

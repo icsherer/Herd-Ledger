@@ -37,9 +37,9 @@ export default function Expenses({ expenses, setExpenses, animals, pastures }) {
   }, {});
 
   function addExpense() {
-    const amount = form.amount?.trim() ? parseFloat(form.amount) : 0;
+    const amount = form.amount?.trim() ? parseFloat(form.amount) : NaN;
     const dateSan = sanitizeDate(form.date);
-    if (!dateSan || amount < 0) return;
+    if (!dateSan || !Number.isFinite(amount) || amount < 0) return;
     setExpenses(prev => [...prev, {
       id: Date.now().toString(),
       date: dateSan,
@@ -57,9 +57,9 @@ export default function Expenses({ expenses, setExpenses, animals, pastures }) {
   }
 
   function updateExpense() {
-    const amount = form.amount?.trim() ? parseFloat(form.amount) : 0;
+    const amount = form.amount?.trim() ? parseFloat(form.amount) : NaN;
     const dateSan = sanitizeDate(form.date);
-    if (!editingId || !dateSan || amount < 0) return;
+    if (!editingId || !dateSan || !Number.isFinite(amount) || amount < 0) return;
     setExpenses(prev => prev.map(e => e.id !== editingId ? e : {
       ...e,
       date: dateSan,

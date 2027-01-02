@@ -120,9 +120,51 @@ export function isFemale(animal) {
   return animal && SEX_TERM_GENDER[animal.sex] === "Female";
 }
 
-/** Next expected heat date (YYYY-MM-DD) from last logged heat + species cycle; null if no heats. Never returns today — always the next cycle date in the future (or null). */
-export function getNextExpectedHeatDate(animal) {
-  const cycles = (animal?.heatCycles || []).slice().sort((a, b) => (b.observedDate || "").localeCompare(a.observedDate || ""));
+export function breedingEventDate(gestation) {
+  return gestation?.breedingDateEnd || gestation?.breedingDate || "";
+}
+
+/** Later breeding date wins. Same date uses createdAt, then id. */
+export function compareBreedingRecency(a, b) {
+  const dateCmp = breedingEventDate(a).localeCompare(breedingEventDate(b));
+  if (dateCmp !== 0) return dateCmp;
+  const createdCmp = String(a?.createdAt || "").localeCompare(String(b?.createdAt || ""));
+  if (createdCmp !== 0) return createdCmp;
+  return String(a?.id || "").localeCompare(String(b?.id || ""));
+}
+
+export function latestBreedingForAnimal(gestations, animalId) {
+  let latest = null;
+  for (const gestation of gestations || []) {
+    if (gestation?.animalId !== animalId) continue;
+    if (!latest || compareBreedingRecency(gestation, latest) > 0) latest = gestation;
+  }
+  return latest;
+}
+
+/** Latest breeding per animal, only when that breeding is still the current cycle. */
+export function currentBreedingGestations(gestations) {
+  const latestByAnimal = new Map();
+  for (const gestation of gestations || []) {
+    if (!gestation?.animalId) continue;
+    const prev = latestByAnimal.get(gestation.animalId);
+    if (!prev || compareBreedingRecency(gestation, prev) > 0) latestByAnimal.set(gestation.animalId, gestation);
+  }
+  return [...latestByAnimal.values()].filter(gestation => gestation.status !== "Delivered");
+}
+
+export function breedingSupersededByLater(gestation, gestations) {
+  if (!gestation) return false;
+  const latest = latestBreedingForAnimal(gestations, gestation.animalId);
+  return Boolean(latest && latest.id !== gestation.id);
+}
+
+/** Next expected heat date (YYYY-MM-DD) from last logged heat + species cycle; null if no heats. Never returns today — always the next cycle date in the future (or null). Heats on or before supersededThroughDate are ignored. */
+export function getNextExpectedHeatDate(animal, supersededThroughDate) {
+  const cycles = (animal?.heatCycles || [])
+    .filter(cycle => !supersededThroughDate || (cycle.observedDate || "") > supersededThroughDate)
+    .slice()
+    .sort((a, b) => (b.observedDate || "").localeCompare(a.observedDate || ""));
   const last = cycles[0];
   if (!last?.observedDate) return null;
   const cycleDays = HEAT_CYCLE_DAYS_BY_SPECIES[animal.species] ?? HEAT_CYCLE_DAYS_DEFAULT;
@@ -153,7 +195,7 @@ export function getEligibleFemalesForRunningWithBull(animals, gestations, pastur
   if (!maleAnimal || !pastureName?.trim() || !isBreedingMale(maleAnimal)) return [];
   const species = BREEDING_MALE_TO_SPECIES[maleAnimal.sex];
   if (!species) return [];
-  const activeGestationAnimalIds = new Set((gestations || []).filter(g => g.status !== "Delivered").map(g => g.animalId));
+  const activeGestationAnimalIds = new Set(currentBreedingGestations(gestations).map(g => g.animalId));
   return (animals || []).filter(a => {
     if (a.deceased || (a.sale && a.sale.dateSold) || a.butchered || a.transfer) return false;
     if (a.species !== species) return false;

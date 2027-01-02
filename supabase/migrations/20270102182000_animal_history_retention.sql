@@ -7,7 +7,7 @@ create schema if not exists private;
 revoke all on schema private from public, anon, authenticated;
 
 create table if not exists private.animal_history_retention_backup_20270102 (
-  like public.animal_history including all
+  like public.animal_history including all excluding identity
 );
 
 insert into private.animal_history_retention_backup_20270102

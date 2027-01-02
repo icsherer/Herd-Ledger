@@ -521,7 +521,7 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
           <div className="hl-form-grid-3" style={{ marginBottom: "14px" }}>
             <Select label="Animal (Dam) *" value={form.animalId} onChange={e => setForm(p => ({ ...p, animalId: e.target.value }))}>
               <option value="">— Select —</option>
-              {females.filter(a => a.species !== "Mule").map(a => <option key={a.id} value={a.id}>{getAnimalName(a)} ({a.species})</option>)}
+              {activeFemales.filter(a => a.species !== "Mule").map(a => <option key={a.id} value={a.id}>{getAnimalName(a)} ({a.species})</option>)}
             </Select>
             {!form.runningWithBull ? (
               <DateInputWithValidation label="Breeding Date *" breedingDueTwoDigitYear value={form.breedingDate} onValueChange={v => setForm(p => ({ ...p, breedingDate: v }))} />

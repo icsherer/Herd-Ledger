@@ -839,6 +839,14 @@ export default function App() {
     return <Auth onLogin={() => {}} onContinueAsGuest={() => setUser(GUEST_USER)} />;
   }
 
+  if (!loadDone && !user?.isGuest) {
+    return (
+      <div style={{ minHeight: "100vh", background: "var(--cream)", display: "flex", alignItems: "center", justifyContent: "center", padding: "24px" }}>
+        <p style={{ color: "var(--ink2)", fontSize: "16px", fontWeight: 600 }}>Loading your farm data…</p>
+      </div>
+    );
+  }
+
   if (loadError) {
     return (
       <div style={{ minHeight: "100vh", background: "var(--cream)", display: "flex", alignItems: "center", justifyContent: "center", padding: "24px" }}>

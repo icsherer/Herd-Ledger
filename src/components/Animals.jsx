@@ -263,7 +263,7 @@ export function EditAnimalForm({
     onSave(updated);
   }
 
-  const femalesSameSpecies = (animals || []).filter(an => isFemale(an) && an.species === form.species && an.id !== editingAnimalId);
+  const femalesSameSpecies = (animals || []).filter(an => isFemale(an) && an.species === form.species && an.id !== editingAnimalId && !(an.sale && an.sale.dateSold) && !an.deceased && !an.butchered && !an.transfer);
   const malesSameSpecies = getSireDropdownMalesForSpecies(animals, form.species).filter(m => m.id !== editingAnimalId);
   const damOptionsEdit = femalesSameSpecies.filter(f => getAnimalName(f).toLowerCase().includes((form.damSearch || "").toLowerCase().trim()));
   const sireOptionsEdit = malesSameSpecies.filter(m => getAnimalName(m).toLowerCase().includes((form.sireSearch || "").toLowerCase().trim()));
@@ -518,7 +518,7 @@ export function RegisterAnimalForm({
     onCancel();
   }
 
-  const femalesSameSpecies = (animals || []).filter(an => isFemale(an) && an.species === form.species);
+  const femalesSameSpecies = (animals || []).filter(an => isFemale(an) && an.species === form.species && !(an.sale && an.sale.dateSold) && !an.deceased && !an.butchered && !an.transfer);
   const malesSameSpecies = getSireDropdownMalesForSpecies(animals, form.species);
   const damOptions = femalesSameSpecies.filter(f => getAnimalName(f).toLowerCase().includes((form.damSearch || "").toLowerCase().trim()));
   const sireOptions = malesSameSpecies.filter(m => getAnimalName(m).toLowerCase().includes((form.sireSearch || "").toLowerCase().trim()));
@@ -2249,14 +2249,14 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
       const movementId = Date.now().toString() + "-" + a.id;
       const move = {
         pastureName: resolvedName,
-        dateMovedIn: moveForm.dateMovedIn || undefined,
+        dateMovedIn: moveForm.dateMovedIn || todayLocalISODate(),
         notes: moveForm.notes?.trim() || undefined,
         movementId,
       };
       const prevPasture = (a.movements || [])[0]?.pastureName;
       const nextMovements = [move, ...(a.movements || [])];
       const updated = { ...a, movements: nextMovements };
-      const journalEntry = setNotes ? createMovementJournalEntry(a, prevPasture, resolvedName, moveForm.dateMovedIn || undefined, move.notes, movementId) : null;
+      const journalEntry = setNotes ? createMovementJournalEntry(a, prevPasture, resolvedName, move.dateMovedIn, move.notes, movementId) : null;
       setAnimals(prev => prev.map(an => (an.id === a.id ? updated : an)));
       setViewing(updated);
       setShowMoveForm(false);
@@ -3962,11 +3962,11 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                   (a.movements?.[0]?.pastureName ? (
                     <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
                       <span style={{ fontSize: "15px", color: "var(--ink2)" }}>{a.movements[0].pastureName}</span>
-                      <Btn size="sm" variant="secondary" onClick={() => setShowMoveForm(true)}>Move Animal</Btn>
+                      <Btn size="sm" variant="secondary" onClick={() => { setMoveForm({ pastureName: "", dateMovedIn: todayLocalISODate(), notes: "" }); setShowMoveForm(true); }}>Move Animal</Btn>
                       <Btn size="sm" variant="ghost" onClick={() => { const removed = (a.movements || [])[0]; const next = (a.movements || []).slice(1); const updated = { ...a, movements: next }; if (removed?.movementId && setNotes) setNotes(prev => prev.filter(n => n.movementId !== removed.movementId)); setAnimals(prev => prev.map(an => (an.id === a.id ? updated : an))); setViewing(updated); }} style={{ color: "var(--muted)" }}>Remove from Pasture</Btn>
                     </div>
                   ) : (
-                    <Btn size="sm" onClick={() => setShowMoveForm(true)} style={{ background: "var(--green3)", color: "var(--green)" }}>Assign to Pasture</Btn>
+                    <Btn size="sm" onClick={() => { setMoveForm({ pastureName: "", dateMovedIn: todayLocalISODate(), notes: "" }); setShowMoveForm(true); }} style={{ background: "var(--green3)", color: "var(--green)" }}>Assign to Pasture</Btn>
                   ))
                 ) : (
                   <Card style={{ padding: "18px 20px", borderLeft: "3px solid var(--green3)" }}>
@@ -5408,7 +5408,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
   function saveBulkMove() {
     const canonical = getCanonicalPastureNames(animals, pastures);
     const pastureName = resolvePastureName(bulkForm.pastureName?.trim(), canonical) || undefined;
-    const dateMovedIn = bulkForm.dateMovedIn || undefined;
+    const dateMovedIn = bulkForm.dateMovedIn || todayLocalISODate();
     const notes = bulkForm.notes?.trim() || undefined;
     const journalEntries = [];
     const nextAnimals = (animals || []).map(an => {
@@ -5813,7 +5813,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                 <span className="hl-bulk-sheet-label">Log Breeding</span>
                 <span className="hl-bulk-sheet-chevron">›</span>
               </button>
-              <button type="button" className="hl-bulk-sheet-row" onClick={() => { setBulkFormType("move"); setBulkForm({ pastureName: "", dateMovedIn: "", notes: "" }); }}>
+              <button type="button" className="hl-bulk-sheet-row" onClick={() => { setBulkFormType("move"); setBulkForm({ pastureName: "", dateMovedIn: todayLocalISODate(), notes: "" }); }}>
                 <span className="hl-bulk-sheet-icon">🌿</span>
                 <span className="hl-bulk-sheet-label">Move to Pasture</span>
                 <span className="hl-bulk-sheet-chevron">›</span>

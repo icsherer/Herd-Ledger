@@ -172,6 +172,8 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
     if (heat.linkedGestationId || heat.confirmed) {
       return heat.breedingType === "AI (Artificial Insemination)" ? "Bred - AI" : "Bred - Natural";
     }
+    const bredLater = (gestationsList || []).some(g => g.animalId === animal.id && (g.breedingDate || "") >= (heat.observedDate || ""));
+    if (bredLater) return "Bred - Natural";
     return "Watching";
   }
 

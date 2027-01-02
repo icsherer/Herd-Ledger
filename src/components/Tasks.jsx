@@ -326,7 +326,7 @@ export default function Tasks({ tasks, setTasks, animals, gestations, offspring,
             </Select>
             <Select label="Assign to animal (optional)" value={form.animalId} onChange={e => setForm(p => ({ ...p, animalId: e.target.value }))}>
               <option value="">— None —</option>
-              {(animals || []).map(a => <option key={a.id} value={a.id}>{getAnimalName(a)}{a.tag ? ` #${a.tag}` : ""}</option>)}
+              {(animals || []).filter(a => !(a.sale && a.sale.dateSold) && !a.deceased && !a.butchered && !a.transfer).map(a => <option key={a.id} value={a.id}>{getAnimalName(a)}{a.tag ? ` #${a.tag}` : ""}</option>)}
             </Select>
             <Select label="Assign to pasture (optional)" value={form.pastureName} onChange={e => setForm(p => ({ ...p, pastureName: e.target.value }))}>
               <option value="">— None —</option>

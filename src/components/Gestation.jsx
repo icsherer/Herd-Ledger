@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { SPECIES, HEAT_CYCLE_DAYS_BY_SPECIES, HEAT_CYCLE_DAYS_DEFAULT } from "../lib/constants.js";
 import { getAnimalName, fmt, dueDate, dueDateRangeFromSingleDate, progress, fmtDueRange, fmtExposure, daysUntilDue, isOverdue, formatGestationDaysRemaining, breedingDateForProgress, getOffspringTerm, isFemale, getBreedingMalesForSpecies, getAgeBasedSexTerm, parseDateSafe, currentBreedingGestations } from "../lib/helpers.js";
-import { sanitizeDate, sanitizeBirthDate, todayLocalISODate } from "../lib/dateUtils.js";
+import { sanitizeDate, sanitizeBirthDate, todayLocalISODate, localISODateFromDate } from "../lib/dateUtils.js";
 import { Card, Btn, Input, Select, Textarea, SectionTitle, ProgressBar, Badge } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 
@@ -160,7 +160,7 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
     if (heat.observedDate) {
       const observed = parseDateSafe(heat.observedDate);
       if (observed) {
-        const windowEnd = new Date(observed.getTime() + cycleDays * 86400000).toISOString().split("T")[0];
+        const windowEnd = localISODateFromDate(new Date(observed.getTime() + cycleDays * 86400000));
         const hasReturn = (animal.heatCycles || []).some(h =>
           h.id !== heat.id &&
           h.observedDate > heat.observedDate &&

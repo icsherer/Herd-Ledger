@@ -8,7 +8,7 @@ import {
   scheduleFYearOptions,
 } from "../lib/scheduleFExport.js";
 import { SPECIES } from "../lib/constants.js";
-import { sanitizeDate, todayLocalISODate } from "../lib/dateUtils.js";
+import { sanitizeDate, todayLocalISODate, localISODateFromDate } from "../lib/dateUtils.js";
 import { Card, Btn, Input, Select, SectionTitle, Textarea } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 import BillOfSaleModal from "./BillOfSaleModal.jsx";
@@ -115,8 +115,8 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ha
     const [y, m] = value.split("-").map(Number);
     const first = new Date(y, m - 1, 1);
     const last = new Date(y, m, 0);
-    setFilterStartDate(sanitizeDate(first.toISOString().split("T")[0]) || first.toISOString().split("T")[0]);
-    setFilterEndDate(sanitizeDate(last.toISOString().split("T")[0]) || last.toISOString().split("T")[0]);
+    setFilterStartDate(localISODateFromDate(first));
+    setFilterEndDate(localISODateFromDate(last));
   }
 
   function clearFilters() {

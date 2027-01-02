@@ -33,7 +33,7 @@ import {
   resolveDocumentUrl,
   uploadAnimalPhoto,
 } from "../lib/animalStorage.js";
-import { sanitizeDate, sanitizeBirthDate, isValidDate, fixBreedingDueTwoDigitYear, DATE_WARN_INVALID, todayLocalISODate, localISODatePlusDays } from "../lib/dateUtils.js";
+import { sanitizeDate, sanitizeBirthDate, isValidDate, fixBreedingDueTwoDigitYear, DATE_WARN_INVALID, todayLocalISODate, localISODatePlusDays, localISODateFromDate } from "../lib/dateUtils.js";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 
 const EMPTY_BREEDING_FORM = {
@@ -1158,7 +1158,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
     const iso = s.match(/^\d{4}-\d{2}-\d{2}$/) ? s : null;
     if (iso) return iso;
     const d = new Date(s);
-    if (!isNaN(d.getTime())) return d.toISOString().split("T")[0];
+    if (!isNaN(d.getTime())) return localISODateFromDate(d);
     return "";
   }
 
@@ -2099,7 +2099,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
       if (!dateStr || !Number.isInteger(days)) return undefined;
       const d = new Date(dateStr + "T12:00:00");
       d.setDate(d.getDate() + days);
-      return d.toISOString().split("T")[0];
+      return localISODateFromDate(d);
     }
 
     function saveVaccination() {
@@ -4441,8 +4441,8 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                             const todayNoon = new Date(); todayNoon.setHours(12, 0, 0, 0);
                             const day18 = new Date(obsDate); day18.setDate(day18.getDate() + 18);
                             const day21 = new Date(obsDate); day21.setDate(day21.getDate() + 21);
-                            const day18Str = day18.toISOString().split("T")[0];
-                            const day21Str = day21.toISOString().split("T")[0];
+                            const day18Str = localISODateFromDate(day18);
+                            const day21Str = localISODateFromDate(day21);
                             const inReturnWindow = todayNoon >= day18 && todayNoon <= day21;
                             const pastWindow = todayNoon > day21;
                             const hasReturnHeat = heatCyclesSorted.some(other => {
@@ -5273,7 +5273,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
     if (!dateStr || !Number.isInteger(days)) return undefined;
     const d = new Date(dateStr + "T12:00:00");
     d.setDate(d.getDate() + days);
-    return d.toISOString().split("T")[0];
+    return localISODateFromDate(d);
   }
 
   function saveBulkVaccination() {

@@ -4,7 +4,11 @@ export function findGestationConflict(gestations, { animalId, breedingDate, dueD
     g.animalId === animalId
     && g.id !== ignoreId
     && g.breedingDate === breedingDate
-    && (g.dueDate || g.dueDateStart || null) === (dueDate || null)
+    && (
+      dueDate == null
+      || (g.dueDate || null) === dueDate
+      || (g.dueDateStart || null) === dueDate
+    )
   ) || null;
 }
 

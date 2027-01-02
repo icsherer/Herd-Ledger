@@ -2510,7 +2510,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
       const minDays = SPECIES[a.species]?.minDays ?? totalDays;
       const maxDays = SPECIES[a.species]?.maxDays ?? totalDays;
       const { dueDateStart: dueStart, dueDateEnd: dueEnd } = dueDateRangeFromSingleDate(start, minDays, maxDays);
-      const conflict = findGestationConflict(gestations, { animalId: a.id, breedingDate: start, dueDate: dueStart });
+      const conflict = findGestationConflict(gestations, { animalId: a.id, breedingDate: start });
       if (conflict) {
         window.alert("This cow already has a breeding with the same breeding date and due date. Edit that record instead of adding it again.");
         return;

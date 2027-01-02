@@ -20,6 +20,14 @@ describe("breeding save guards", () => {
     assert.equal(hit.id, "g1");
   });
 
+  it("treats the same breeding date as a duplicate even when the stored due date differs", () => {
+    const hit = findGestationConflict([existing], {
+      animalId: "cow-1",
+      breedingDate: "2026-05-01",
+    });
+    assert.equal(hit.id, "g1");
+  });
+
   it("does not treat a later breeding date as the same unique row", () => {
     const hit = findGestationConflict([existing], {
       animalId: "cow-1",

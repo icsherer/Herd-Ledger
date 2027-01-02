@@ -24,7 +24,7 @@ const emptySaleEditForm = () => ({
   notes: "",
 });
 
-export default function Sales({ animals, setAnimals, loadSales, setLoadSales, expenses, settings, contacts, supabase, userId }) {
+export default function Sales({ animals, setAnimals, loadSales, setLoadSales, haySales = [], expenses, settings, contacts, supabase, userId }) {
   const currentYear = new Date().getFullYear();
   const defaultTaxYear = defaultScheduleFYear();
   const [year, setYear] = useState(defaultTaxYear);
@@ -133,7 +133,10 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ex
   const loadSalesYTD = (loadSales || [])
     .filter(l => l.date && l.date.startsWith(String(year)))
     .reduce((sum, l) => sum + (Number(l.totalAmount) || 0), 0);
-  const totalSalesRevenueYTD = individualSalesYTD + loadSalesYTD;
+  const haySalesYTD = (haySales || [])
+    .filter(s => s.saleDate && s.saleDate.startsWith(String(year)))
+    .reduce((sum, s) => sum + (Number(s.totalAmount) || 0), 0);
+  const totalSalesRevenueYTD = individualSalesYTD + loadSalesYTD + haySalesYTD;
   const purchasesYTD = (animals || [])
     .filter(a => !a.excludeFromReports && a.acquisitionType === "Purchased" && a.purchasePrice != null && a.purchasePrice > 0 && a.purchaseDate && a.purchaseDate.startsWith(String(year)))
     .reduce((sum, a) => sum + (Number(a.purchasePrice) || 0), 0);
@@ -290,7 +293,7 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ex
     URL.revokeObjectURL(url);
   }
 
-  const taxYearOptions = scheduleFYearOptions({ animals, loadSales, expenses });
+  const taxYearOptions = scheduleFYearOptions({ animals, loadSales, expenses, haySales });
   const exportYearValue = exportAllYears ? SCHEDULE_F_ALL_YEARS : year;
 
   function handleTaxYearChange(value) {
@@ -303,7 +306,7 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ex
   }
 
   function exportScheduleF() {
-    const csv = buildScheduleFCsv({ animals, loadSales, expenses, year: exportYearValue });
+    const csv = buildScheduleFCsv({ animals, loadSales, expenses, haySales, year: exportYearValue });
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -359,7 +362,10 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ex
   const plFlatSalesAmt = (loadSales || [])
     .filter(l => l.date?.startsWith(plStr) && l.type === "flat")
     .reduce((s, l) => s + (Number(l.totalAmount) || 0), 0);
-  const plTotalIncome = plIndividualSalesAmt + plGroupLoadSalesAmt + plFlatSalesAmt;
+  const plHaySalesAmt = (haySales || [])
+    .filter(s => s.saleDate?.startsWith(plStr))
+    .reduce((s, sale) => s + (Number(sale.totalAmount) || 0), 0);
+  const plTotalIncome = plIndividualSalesAmt + plGroupLoadSalesAmt + plFlatSalesAmt + plHaySalesAmt;
 
   const plExpenseCategories = ["Feed", "Veterinary", "Medicine", "Equipment", "Supplies", "Labor", "Fuel", "Land/Lease", "Other"];
   const plExpenseRows = plExpenseCategories.map(cat => ({
@@ -384,6 +390,7 @@ export default function Sales({ animals, setAnimals, loadSales, setLoadSales, ex
       { label: "Livestock Sales (Individual)", amt: plIndividualSalesAmt },
       { label: "Load / Group Sales", amt: plGroupLoadSalesAmt },
       { label: "Flat Sales", amt: plFlatSalesAmt },
+      { label: "Hay Sales", amt: plHaySalesAmt },
     ];
     const expenseRowsWithPurchases = [
       ...plExpenseRows,

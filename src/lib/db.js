@@ -650,6 +650,136 @@ export async function deleteHayTransaction(userId, logId) {
   }
 }
 
+function mapHarvest(r) {
+  return {
+    id: r.id,
+    fieldName: r.field_name,
+    harvestDate: r.harvest_date,
+    cuttingNumber: r.cutting_number || null,
+    balesProduced: Number(r.bales_produced),
+    hayType: r.hay_type,
+    hayTypeOther: r.hay_type_other || null,
+    baleType: r.bale_type,
+    baleTypeOther: r.bale_type_other || null,
+    notes: r.notes || null,
+    createdAt: r.created_at,
+  };
+}
+
+function mapHarvestMove(r) {
+  return {
+    id: r.id,
+    harvestId: r.harvest_id,
+    quantity: Number(r.quantity),
+    pastureId: r.pasture_id || null,
+    lotId: r.lot_id || null,
+    logId: r.log_id || null,
+    movedOn: r.moved_on,
+    createdAt: r.created_at,
+  };
+}
+
+function mapHaySale(r) {
+  return {
+    id: r.id,
+    harvestId: r.harvest_id,
+    quantity: Number(r.quantity),
+    buyerName: r.buyer_name,
+    saleDate: r.sale_date,
+    pricePerBale: r.price_per_bale != null ? Number(r.price_per_bale) : null,
+    totalAmount: r.total_amount != null ? Number(r.total_amount) : null,
+    createdAt: r.created_at,
+  };
+}
+
+export async function loadHayProduction(userId) {
+  const [harvests, moves, sales] = await Promise.all([
+    supabase.from('hay_harvests').select('*').eq('user_id', userId).order('harvest_date', { ascending: false }),
+    supabase.from('hay_harvest_moves').select('*').eq('user_id', userId).order('moved_on', { ascending: false }),
+    supabase.from('hay_sales').select('*').eq('user_id', userId).order('sale_date', { ascending: false }),
+  ]);
+  if (harvests.error) console.error('[DB] hay_harvests load error:', harvests.error);
+  if (moves.error) console.error('[DB] hay_harvest_moves load error:', moves.error);
+  if (sales.error) console.error('[DB] hay_sales load error:', sales.error);
+  return {
+    hayHarvests: (harvests.data || []).map(mapHarvest),
+    hayHarvestMoves: (moves.data || []).map(mapHarvestMove),
+    haySales: (sales.data || []).map(mapHaySale),
+  };
+}
+
+export async function saveHayHarvest(userId, harvest) {
+  const { error } = await supabase.from('hay_harvests').upsert({
+    id: harvest.id,
+    user_id: userId,
+    field_name: harvest.fieldName,
+    harvest_date: harvest.harvestDate,
+    cutting_number: harvest.cuttingNumber || null,
+    bales_produced: harvest.balesProduced,
+    hay_type: harvest.hayType,
+    hay_type_other: harvest.hayTypeOther || null,
+    bale_type: harvest.baleType,
+    bale_type_other: harvest.baleTypeOther || null,
+    notes: harvest.notes || null,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: 'id' });
+  if (error) {
+    console.error('[DB] saveHayHarvest error:', error);
+    throw error;
+  }
+}
+
+export async function deleteHayHarvest(userId, harvestId) {
+  const { error } = await supabase.from('hay_harvests').delete().eq('id', harvestId).eq('user_id', userId);
+  if (error) {
+    console.error('[DB] deleteHayHarvest error:', error);
+    throw error;
+  }
+}
+
+export async function saveHayHarvestMove(userId, move) {
+  const { error } = await supabase.from('hay_harvest_moves').insert({
+    id: move.id,
+    user_id: userId,
+    harvest_id: move.harvestId,
+    quantity: move.quantity,
+    pasture_id: move.pastureId || null,
+    lot_id: move.lotId || null,
+    log_id: move.logId || null,
+    moved_on: move.movedOn,
+  });
+  if (error) {
+    console.error('[DB] saveHayHarvestMove error:', error);
+    throw error;
+  }
+}
+
+export async function saveHaySale(userId, sale) {
+  const { error } = await supabase.from('hay_sales').upsert({
+    id: sale.id,
+    user_id: userId,
+    harvest_id: sale.harvestId,
+    quantity: sale.quantity,
+    buyer_name: sale.buyerName,
+    sale_date: sale.saleDate,
+    price_per_bale: sale.pricePerBale,
+    total_amount: sale.totalAmount,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: 'id' });
+  if (error) {
+    console.error('[DB] saveHaySale error:', error);
+    throw error;
+  }
+}
+
+export async function deleteHaySale(userId, saleId) {
+  const { error } = await supabase.from('hay_sales').delete().eq('id', saleId).eq('user_id', userId);
+  if (error) {
+    console.error('[DB] deleteHaySale error:', error);
+    throw error;
+  }
+}
+
 export async function deleteHayLot(userId, lotId) {
   const { error } = await supabase.from('hay_inventory_lots').delete()
     .eq('id', lotId).eq('user_id', userId);

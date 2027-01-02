@@ -29,7 +29,7 @@ export function matchesScheduleFYear(dateStr, year) {
 }
 
 /** Years offered in the Schedule F / Annual Summary selectors, newest first. */
-export function scheduleFYearOptions({ animals, loadSales, expenses, now = new Date() } = {}) {
+export function scheduleFYearOptions({ animals, loadSales, expenses, haySales, now = new Date() } = {}) {
   const years = new Set();
   const currentYear = now.getFullYear();
   years.add(currentYear);
@@ -49,6 +49,7 @@ export function scheduleFYearOptions({ animals, loadSales, expenses, now = new D
     addYear(a.purchaseDate);
   });
   (loadSales || []).forEach((l) => addYear(l.date));
+  (haySales || []).forEach((s) => addYear(s.saleDate));
   (expenses || []).forEach((e) => addYear(e.date));
 
   return Array.from(years).sort((a, b) => b - a);
@@ -71,7 +72,7 @@ export function escapeCsvValue(value) {
   return s;
 }
 
-export function buildScheduleFRows({ animals, loadSales, expenses, year } = {}) {
+export function buildScheduleFRows({ animals, loadSales, expenses, haySales, year } = {}) {
   const rows = [];
   const soldAnimals = (animals || [])
     .filter((a) => a.sale)
@@ -120,6 +121,20 @@ export function buildScheduleFRows({ animals, loadSales, expenses, year } = {}) 
         notes: "",
       });
     });
+
+  (haySales || []).forEach((sale) => {
+    const amt = Number(sale.totalAmount) || 0;
+    if (!sale.saleDate || amt === 0) return;
+    rows.push({
+      date: sale.saleDate,
+      description: `Hay sale — ${sale.quantity || 0} bales${sale.buyerName ? ` to ${sale.buyerName}` : ""}`,
+      vendor: "",
+      category: "Hay Sales",
+      amount: amt,
+      animalTag: "",
+      notes: "",
+    });
+  });
 
   (expenses || []).forEach((e) => {
     const amt = -(Number(e.amount) || 0);

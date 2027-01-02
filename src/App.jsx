@@ -10,7 +10,7 @@ import {
   persistAnimals, persistTasks, persistGestations, persistContacts,
   persistExpenses, persistFeederPrograms, persistLoadSales, persistNotes,
   persistPastures, persistPastureFeedLogs, persistSettings, persistOffspring,
-  loadHayInventory, loadSubscription, logAnimalHistory,
+  loadHayInventory, loadHayProduction, loadSubscription, logAnimalHistory,
 } from './lib/db.js';
 import Dashboard from "./components/Dashboard.jsx";
 import Animals from "./components/Animals.jsx";
@@ -22,6 +22,7 @@ import Tasks from "./components/Tasks.jsx";
 import Sales from "./components/Sales.jsx";
 import FeederCattle from "./components/FeederProgram.jsx";
 import HayInventory from "./components/HayInventory.jsx";
+import HayProduction from "./components/HayProduction.jsx";
 import Help from "./components/Help.jsx";
 import Weaning from "./components/Weaning.jsx";
 import Settings from "./components/Settings.jsx";
@@ -69,6 +70,7 @@ function Nav({ tab, setTab, hideGestationTab, settings }) {
     ...(visibility.tasks !== false ? [{ id: "tasks", label: "Tasks", icon: "✅" }] : []),
     ...(visibility.weaning !== false ? [{ id: "weaning", label: "Weaning", icon: "🐄" }] : []),
     ...(visibility.hay !== false ? [{ id: "hay", label: "Hay & Forage", icon: "🌾" }] : []),
+    ...(visibility.hayProduction !== false ? [{ id: "hayProduction", label: "Hay Production", icon: "🌾" }] : []),
     { id: "settings", label: "Settings", icon: "⚙️" },
   ];
 
@@ -81,10 +83,11 @@ function Nav({ tab, setTab, hideGestationTab, settings }) {
     ...(visibility.weaning !== false ? [{ id: "weaning", label: "Weaning", icon: "🐄", tile: "#8B5E3C" }] : []),
     ...(visibility.sales !== false ? [{ id: "sales", label: "Ledger", icon: "💰", tile: "#6B8C52" }] : []),
     ...(visibility.hay !== false ? [{ id: "hay", label: "Hay & Forage", icon: "🌾", tile: "#B8972A" }] : []),
+    ...(visibility.hayProduction !== false ? [{ id: "hayProduction", label: "Hay Production", icon: "🌾", tile: "#8B6914" }] : []),
     { id: "settings", label: "Settings", icon: "⚙️", tile: "#7A6A5A" },
   ];
 
-  const moreTabs = new Set(["pastures", "notes", "tasks", "feeder", "weaning", "sales", "hay", "settings", "help"]);
+  const moreTabs = new Set(["pastures", "notes", "tasks", "feeder", "weaning", "sales", "hay", "hayProduction", "settings", "help"]);
   const isMoreActive = moreTabs.has(tab);
   const isFinancesActive = tab === "expenses" || tab === "sales";
 
@@ -235,6 +238,9 @@ export default function App() {
   const [contacts, setContacts] = useState([]);
   const [hayLots, setHayLots] = useState([]);
   const [hayLogs, setHayLogs] = useState([]);
+  const [hayHarvests, setHayHarvests] = useState([]);
+  const [hayHarvestMoves, setHayHarvestMoves] = useState([]);
+  const [haySales, setHaySales] = useState([]);
   const [subscription, setSubscription] = useState({ status: 'free', grandfathered: false, plan: null });
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const initialLoadDone = useRef(false);
@@ -345,6 +351,9 @@ export default function App() {
       setContacts([]);
       setHayLots([]);
       setHayLogs([]);
+      setHayHarvests([]);
+      setHayHarvestMoves([]);
+      setHaySales([]);
       initialLoadDone.current = false;
       setLoadDone(false);
       setLoadError(null);
@@ -379,6 +388,9 @@ export default function App() {
         setContacts(Array.isArray(data.contacts) ? data.contacts : []);
         setHayLots(Array.isArray(data.hayLots) ? data.hayLots : []);
         setHayLogs(Array.isArray(data.hayLogs) ? data.hayLogs : []);
+        setHayHarvests(Array.isArray(data.hayHarvests) ? data.hayHarvests : []);
+        setHayHarvestMoves(Array.isArray(data.hayHarvestMoves) ? data.hayHarvestMoves : []);
+        setHaySales(Array.isArray(data.haySales) ? data.haySales : []);
       } catch {
         setAnimals([]);
         setGestations([]);
@@ -392,6 +404,9 @@ export default function App() {
         setContacts([]);
         setHayLots([]);
         setHayLogs([]);
+        setHayHarvests([]);
+        setHayHarvestMoves([]);
+        setHaySales([]);
       }
       setLoadDone(true);
       return;
@@ -474,6 +489,12 @@ export default function App() {
   hayLotsRef.current = hayLots;
   const hayLogsRef = useRef(hayLogs);
   hayLogsRef.current = hayLogs;
+  const hayHarvestsRef = useRef(hayHarvests);
+  hayHarvestsRef.current = hayHarvests;
+  const hayHarvestMovesRef = useRef(hayHarvestMoves);
+  hayHarvestMovesRef.current = hayHarvestMoves;
+  const haySalesRef = useRef(haySales);
+  haySalesRef.current = haySales;
   /* eslint-enable react-hooks/refs */
 
   const persistGuest = () => {
@@ -494,6 +515,9 @@ export default function App() {
         contacts: contactsRef.current,
         hayLots: hayLotsRef.current,
         hayLogs: hayLogsRef.current,
+        hayHarvests: hayHarvestsRef.current,
+        hayHarvestMoves: hayHarvestMovesRef.current,
+        haySales: haySalesRef.current,
       }));
     } catch {
       // Guest persistence is best-effort; quota errors should not crash the app.
@@ -647,7 +671,7 @@ export default function App() {
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { persistGuest(); completeSave(); }
-  }, [user, hayLots, hayLogs]);
+  }, [user, hayLots, hayLogs, hayHarvests, hayHarvestMoves, haySales]);
 
   // Mirror loadDone into the ref AFTER all persist effects run (effects fire in source order).
   // This ensures persist effects see initialLoadDone.current === false on the first post-load
@@ -662,6 +686,11 @@ export default function App() {
       setHayLots(lots);
       setHayLogs(logs);
     }).catch(err => console.error('[DB] loadHayInventory failed:', err));
+    loadHayProduction(user.id).then(({ hayHarvests: harvests, hayHarvestMoves: moves, haySales: sales }) => {
+      setHayHarvests(harvests);
+      setHayHarvestMoves(moves);
+      setHaySales(sales);
+    }).catch(err => console.error('[DB] loadHayProduction failed:', err));
   }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- hay load is keyed off user id, not the user object
 
   useEffect(() => {
@@ -695,6 +724,7 @@ export default function App() {
     ...(visibility.tasks !== false ? ["tasks"] : []),
     ...(visibility.weaning !== false ? ["weaning"] : []),
     ...(visibility.hay !== false ? ["hay"] : []),
+    ...(visibility.hayProduction !== false ? ["hayProduction"] : []),
     "settings",
     "help",
   ]);
@@ -748,10 +778,11 @@ export default function App() {
       {tab === "pastures"  && <TabErrorBoundary key="pastures" setTab={setTab}><Pastures animals={animals} setAnimals={setAnimals} pastures={pastures} setPastures={setPastures} pastureBaleCounts={pastureBaleCounts} setPastureBaleCounts={setPastureBaleCounts} pastureFeedLogs={pastureFeedLogs} setPastureFeedLogs={setPastureFeedLogs} setExpenses={setExpenses} setTab={setTab} setViewingAnimal={setViewingAnimal} feederPrograms={feederPrograms} gestations={gestations} setGestations={setGestations} notes={notes} setNotes={setNotes} isProUser={isProUser} setShowUpgradeModal={setShowUpgradeModal} hayLots={hayLots} setHayLots={setHayLots} hayLogs={hayLogs} setHayLogs={setHayLogs} user={user} /></TabErrorBoundary>}
       {tab === "notes"     && <TabErrorBoundary key="notes" setTab={setTab}><Notes notes={notes} setNotes={setNotes} user={user} animals={animals} /></TabErrorBoundary>}
       {tab === "expenses"  && <TabErrorBoundary key="expenses" setTab={setTab}><Expenses expenses={expenses} setExpenses={setExpenses} animals={animals} pastures={pastures} setTab={setTab} setViewingAnimal={setViewingAnimal} /></TabErrorBoundary>}
-      {tab === "sales"     && <TabErrorBoundary key="sales" setTab={setTab}><Sales animals={animals} setAnimals={setAnimals} loadSales={loadSales} setLoadSales={setLoadSales} expenses={expenses} settings={settings} contacts={contacts} supabase={supabase} userId={user?.id} isProUser={isProUser} setShowUpgradeModal={setShowUpgradeModal} /></TabErrorBoundary>}
+      {tab === "sales"     && <TabErrorBoundary key="sales" setTab={setTab}><Sales animals={animals} setAnimals={setAnimals} loadSales={loadSales} setLoadSales={setLoadSales} haySales={haySales} expenses={expenses} settings={settings} contacts={contacts} supabase={supabase} userId={user?.id} isProUser={isProUser} setShowUpgradeModal={setShowUpgradeModal} /></TabErrorBoundary>}
       {tab === "tasks"     && <TabErrorBoundary key="tasks" setTab={setTab}><Tasks tasks={tasks} setTasks={setTasks} animals={animals} gestations={gestations} offspring={offspring} pastures={pastures} setTab={setTab} /></TabErrorBoundary>}
       {tab === "weaning"   && <TabErrorBoundary key="weaning" setTab={setTab}><Weaning animals={animals} setAnimals={setAnimals} offspring={offspring} setOffspring={setOffspring} setViewingAnimal={setViewingAnimal} setTab={setTab} /></TabErrorBoundary>}
       {tab === "hay"       && <TabErrorBoundary key="hay" setTab={setTab}><HayInventory hayLots={hayLots} setHayLots={setHayLots} hayLogs={hayLogs} setHayLogs={setHayLogs} user={user} pastures={pastures} pastureFeedLogs={pastureFeedLogs} isProUser={isProUser} setShowUpgradeModal={setShowUpgradeModal} /></TabErrorBoundary>}
+      {tab === "hayProduction" && <TabErrorBoundary key="hayProduction" setTab={setTab}><HayProduction hayHarvests={hayHarvests} setHayHarvests={setHayHarvests} hayHarvestMoves={hayHarvestMoves} setHayHarvestMoves={setHayHarvestMoves} haySales={haySales} setHaySales={setHaySales} hayLots={hayLots} setHayLots={setHayLots} hayLogs={hayLogs} setHayLogs={setHayLogs} pastures={pastures} user={user} /></TabErrorBoundary>}
       {tab === "help"      && <TabErrorBoundary key="help" setTab={setTab}><Help onBack={() => setTab("settings")} /></TabErrorBoundary>}
       {tab === "settings"  && <TabErrorBoundary key="settings" setTab={setTab}><Settings settings={settings} setSettings={setSettings} contacts={contacts} setContacts={setContacts} onLogout={isGuest ? () => setUser(null) : () => supabase.auth.signOut()} setTab={setTab} /></TabErrorBoundary>}
       {showUpgradeModal && <UpgradeModal user={user} onClose={() => setShowUpgradeModal(false)} />}

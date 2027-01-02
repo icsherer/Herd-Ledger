@@ -148,6 +148,19 @@ describe("buildScheduleFCsv", () => {
     assert.equal(rows.some((r) => r.description.includes("Hidden") || r.description.includes("Zero amount")), false);
   });
 
+  it("includes a priced hay sale as income", () => {
+    const rows = buildScheduleFRows({
+      haySales: [
+        { saleDate: "2026-08-02", quantity: 10, buyerName: "Miller", totalAmount: 450 },
+        { saleDate: "2026-08-03", quantity: 4, buyerName: "No price", totalAmount: null },
+      ],
+      year: "2026",
+    });
+    assert.deepEqual(rows.map(r => [r.date, r.category, r.amount, r.description]), [
+      ["2026-08-02", "Hay Sales", 450, "Hay sale — 10 bales to Miller"],
+    ]);
+  });
+
   it("writes a Vendor column and escapes CSV values", () => {
     const csv = buildScheduleFCsv(sample);
     const lines = csv.split("\r\n");

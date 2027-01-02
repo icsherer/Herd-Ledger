@@ -12,6 +12,7 @@ import {
   persistPastures, persistPastureFeedLogs, persistSettings, persistOffspring,
   loadHayInventory, loadHayProduction, loadSubscription, logAnimalHistory,
 } from './lib/db.js';
+import { animalsNeedingHistorySnapshot } from "./lib/animalHistory.js";
 import Dashboard from "./components/Dashboard.jsx";
 import Animals from "./components/Animals.jsx";
 import Gestation from "./components/Gestation.jsx";
@@ -427,6 +428,7 @@ export default function App() {
       const animalIds = new Set(animalsData.map(a => a.id));
       const filteredFeeder = feederData.filter(f => animalIds.has(f.animalId));
       setAnimals(animalsData);
+      lastHistoryAnimals.current = animalsData;
       setGestations(cleanedGestations);
       setNotes(notesData);
       setOffspring(cleanedOffspring);
@@ -461,6 +463,7 @@ export default function App() {
   /* eslint-disable react-hooks/refs */
   const animalsRef = useRef(animals);
   animalsRef.current = animals;
+  const lastHistoryAnimals = useRef([]);
   const gestationsRef = useRef(gestations);
   gestationsRef.current = gestations;
   const notesRef = useRef(notes);
@@ -540,7 +543,9 @@ export default function App() {
           },
         });
         lastLoadedAt.current = Date.now();
-        logAnimalHistory(user.id, animalsRef.current);
+        const changedAnimals = animalsNeedingHistorySnapshot(lastHistoryAnimals.current, animalsRef.current);
+        if (changedAnimals.length > 0) logAnimalHistory(user.id, changedAnimals);
+        lastHistoryAnimals.current = animalsRef.current;
         completeSave();
       } catch { markSaveFailed(); }
     }, PERSIST_DEBOUNCE_MS);

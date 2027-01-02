@@ -19,7 +19,7 @@ import {
 } from "../lib/constants.js";
 import { useState, useEffect, useRef } from "react";
 import * as XLSX from "xlsx";
-import { getSexOptions, getOffspringSexOptions, getOffspringDefaultSex, getOffspringTerm, getCalculatedWeaningDate, getHealthStatus, getAnimalName, fmt, ageFromDob, getAgeInMonths, getAgeBasedSexTerm, getCanonicalPastureNames, resolvePastureName, pastureNameEq, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, getRunningWithMaleForFemale, createMovementJournalEntry, isFemale, isMale, dueDate, dueDateRangeFromSingleDate, displaySex, fmtDueRange, fmtExposure, progress, breedingDateForProgress, daysUntilDue, breedingDateFromDelivery, isBreedingMale, feederDaysOnFeed, estimatedWeightFromADG, getLatestWeightForAnimal, getADGDefault, getNextExpectedHeatDate, checkInbreedingByParentIds, latestBreedingForAnimal, breedingEventDate, breedingSupersededByLater } from "../lib/helpers.js";
+import { getSexOptions, getOffspringSexOptions, getOffspringDefaultSex, getOffspringTerm, getCalculatedWeaningDate, getHealthStatus, getAnimalName, fmt, ageFromDob, getAgeInMonths, getAgeBasedSexTerm, getCanonicalPastureNames, resolvePastureName, pastureNameEq, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, getRunningWithMaleForFemale, createMovementJournalEntry, pastureMoveError, leaveCurrentPasture, isFemale, isMale, dueDate, dueDateRangeFromSingleDate, displaySex, fmtDueRange, fmtExposure, progress, breedingDateForProgress, daysUntilDue, breedingDateFromDelivery, isBreedingMale, feederDaysOnFeed, estimatedWeightFromADG, getLatestWeightForAnimal, getADGDefault, getNextExpectedHeatDate, checkInbreedingByParentIds, latestBreedingForAnimal, breedingEventDate, breedingSupersededByLater } from "../lib/helpers.js";
 import { Card, Badge, Btn, Input, Select, Textarea, PastureCombo, SectionTitle } from "./ui.jsx";
 import { activePregnancyForAnimal, findGestationConflict } from "../lib/breedingSave.js";
 import { animalNameError, birthDateError } from "../lib/animalValidation.js";
@@ -2255,7 +2255,11 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
     function saveMove() {
       const canonical = getCanonicalPastureNames(animals, pastures);
       const resolvedName = resolvePastureName(moveForm.pastureName?.trim(), canonical) || undefined;
-      console.log('[saveMove] moveForm.pastureName:', moveForm.pastureName, '| resolvedName:', resolvedName);
+      const moveError = pastureMoveError(resolvedName, moveForm.dateMovedIn || todayLocalISODate());
+      if (moveError) {
+        window.alert(moveError);
+        return;
+      }
       const movementId = Date.now().toString() + "-" + a.id;
       const move = {
         pastureName: resolvedName,
@@ -3980,7 +3984,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                     <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
                       <span style={{ fontSize: "15px", color: "var(--ink2)" }}>{a.movements[0].pastureName}</span>
                       <Btn size="sm" variant="secondary" onClick={() => { setMoveForm({ pastureName: "", dateMovedIn: todayLocalISODate(), notes: "" }); setShowMoveForm(true); }}>Move Animal</Btn>
-                      <Btn size="sm" variant="ghost" onClick={() => { const removed = (a.movements || [])[0]; const next = (a.movements || []).slice(1); const updated = { ...a, movements: next }; if (removed?.movementId && setNotes) setNotes(prev => prev.filter(n => n.movementId !== removed.movementId)); setAnimals(prev => prev.map(an => (an.id === a.id ? updated : an))); setViewing(updated); }} style={{ color: "var(--muted)" }}>Remove from Pasture</Btn>
+                      <Btn size="sm" variant="ghost" onClick={() => { const updated = leaveCurrentPasture(a, todayLocalISODate()); setAnimals(prev => prev.map(an => (an.id === a.id ? updated : an))); setViewing(updated); }} style={{ color: "var(--muted)" }}>Remove from Pasture</Btn>
                     </div>
                   ) : (
                     <Btn size="sm" onClick={() => { setMoveForm({ pastureName: "", dateMovedIn: todayLocalISODate(), notes: "" }); setShowMoveForm(true); }} style={{ background: "var(--green3)", color: "var(--green)" }}>Assign to Pasture</Btn>
@@ -5431,6 +5435,11 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
     const canonical = getCanonicalPastureNames(animals, pastures);
     const pastureName = resolvePastureName(bulkForm.pastureName?.trim(), canonical) || undefined;
     const dateMovedIn = bulkForm.dateMovedIn || todayLocalISODate();
+    const moveError = pastureMoveError(pastureName, dateMovedIn);
+    if (moveError) {
+      window.alert(moveError);
+      return;
+    }
     const notes = bulkForm.notes?.trim() || undefined;
     const journalEntries = [];
     const nextAnimals = (animals || []).map(an => {

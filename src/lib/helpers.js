@@ -262,6 +262,58 @@ export function resolvePastureName(typed, canonicalList) {
   return found != null ? found : t;
 }
 
+export function pastureMoveError(pastureName, dateMovedIn) {
+  if (!(pastureName || "").trim()) return "Choose a pasture before saving the move.";
+  if (!(dateMovedIn || "").trim()) return "Choose a move date before saving the move.";
+  return "";
+}
+
+export function leaveCurrentPasture(animal, dateMovedIn) {
+  const movements = animal?.movements || [];
+  if (movements.length === 0 || !(movements[0].pastureName || "").trim()) return animal;
+  return {
+    ...animal,
+    movements: [{
+      pastureName: "",
+      dateMovedIn: dateMovedIn || "",
+      movementId: `${Date.now()}-${animal.id}-left`,
+    }, ...movements],
+  };
+}
+
+export function unassignAnimalsFromPasture(animals, pastureName, dateMovedIn) {
+  return (animals || []).map(animal => {
+    const current = (animal.movements || [])[0]?.pastureName;
+    if (!pastureNameEq(current, pastureName)) return animal;
+    return leaveCurrentPasture(animal, dateMovedIn);
+  });
+}
+
+export function renamePastureOnAnimals(animals, fromName, toName) {
+  const next = (toName || "").trim();
+  if (!next) return animals || [];
+  return (animals || []).map(animal => {
+    const movements = animal.movements || [];
+    if (!movements.some(movement => pastureNameEq(movement.pastureName, fromName))) return animal;
+    return {
+      ...animal,
+      movements: movements.map(movement => (
+        pastureNameEq(movement.pastureName, fromName) ? { ...movement, pastureName: next } : movement
+      )),
+    };
+  });
+}
+
+export function renamePastureKey(record, fromName, toName) {
+  const next = {};
+  const target = (toName || "").trim();
+  for (const [key, value] of Object.entries(record || {})) {
+    if (pastureNameEq(key, fromName)) next[target] = value;
+    else next[key] = value;
+  }
+  return next;
+}
+
 export function getMoonPhase(date = new Date()) {
   let y = date.getFullYear(), m = date.getMonth() + 1, d = date.getDate();
   if (m < 3) { y--; m += 12; } m++;

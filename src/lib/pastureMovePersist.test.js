@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  getCanonicalPastureNames,
   leaveCurrentPasture,
   pastureMoveError,
   renamePastureKey,
@@ -43,6 +44,12 @@ describe("pasture delete, rename, and move guards", () => {
     assert.equal(pastureMoveError("", "2027-01-02"), "Choose a pasture before saving the move.");
     assert.equal(pastureMoveError("Calving Lot", ""), "Choose a move date before saving the move.");
     assert.equal(pastureMoveError("Calving Lot", "2027-01-02"), "");
+  });
+
+  it("does not bring a deleted pasture back from movement history", () => {
+    const [daisy] = unassignAnimalsFromPasture([duke], "QA2 Pasture", "2027-01-02");
+    assert.deepEqual(getCanonicalPastureNames([daisy], ["Calving Lot", "North Pasture"]), ["Calving Lot", "North Pasture"]);
+    assert.deepEqual(getCanonicalPastureNames([duke], ["Calving Lot"]), ["Calving Lot", "QA2 Pasture"]);
   });
 
   it("deletes an occupied pasture only after unassigning its animals", () => {

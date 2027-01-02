@@ -285,7 +285,11 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
     const mother = g ? animalsList.find(m => m.id === g.animalId) : null;
     const stillborn = deliveryForm.outcome === "stillborn";
     const count = Math.max(1, Math.min(20, parseInt(deliveryForm.offspringCount, 10) || 1));
-    const deliveryDate = sanitizeBirthDate(deliveryForm.deliveryDate) || todayLocalISODate();
+    const deliveryDate = sanitizeBirthDate(deliveryForm.deliveryDate);
+    if (!deliveryDate) {
+      window.alert("Enter a real delivery date that is not in the future.");
+      return;
+    }
     const deliveredAt = deliveryDate.includes("T") ? deliveryDate : deliveryDate + "T12:00:00.000Z";
     const birthWeightVal = deliveryForm.birthWeight.trim() ? parseFloat(deliveryForm.birthWeight) : undefined;
 

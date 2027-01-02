@@ -22,6 +22,7 @@ import * as XLSX from "xlsx";
 import { getSexOptions, getOffspringSexOptions, getOffspringDefaultSex, getOffspringTerm, getCalculatedWeaningDate, getHealthStatus, getAnimalName, fmt, ageFromDob, getAgeInMonths, getAgeBasedSexTerm, getCanonicalPastureNames, resolvePastureName, pastureNameEq, getBreedingMaleInPasture, getEligibleFemalesForRunningWithBull, getRunningWithMaleForFemale, createMovementJournalEntry, isFemale, isMale, dueDate, dueDateRangeFromSingleDate, displaySex, fmtDueRange, fmtExposure, progress, breedingDateForProgress, daysUntilDue, breedingDateFromDelivery, isBreedingMale, feederDaysOnFeed, estimatedWeightFromADG, getLatestWeightForAnimal, getADGDefault, getNextExpectedHeatDate, checkInbreedingByParentIds, latestBreedingForAnimal, breedingEventDate, breedingSupersededByLater } from "../lib/helpers.js";
 import { Card, Badge, Btn, Input, Select, Textarea, PastureCombo, SectionTitle } from "./ui.jsx";
 import { activePregnancyForAnimal, findGestationConflict } from "../lib/breedingSave.js";
+import { animalNameError, birthDateError } from "../lib/animalValidation.js";
 import ContactPicker from "./ContactPicker.jsx";
 import AnimalCostCard from "./AnimalCostCard.jsx";
 import { supabase } from "../supabase";
@@ -223,6 +224,10 @@ export function EditAnimalForm({
   function handleSave() {
     const current = editingAnimal;
     if (!current) return;
+    const nameError = animalNameError(form.name);
+    if (nameError) { window.alert(nameError); return; }
+    const dobError = birthDateError(form.dob);
+    if (dobError) { window.alert(dobError); return; }
     const purchasePriceNum = form.purchasePrice?.trim() ? parseFloat(form.purchasePrice) : undefined;
     const opts = getSexOptions(form.species);
     const validSex = (form.sex && opts.includes(form.sex)) ? form.sex : (current.sex && opts.includes(current.sex) ? current.sex : opts[0]);
@@ -231,7 +236,7 @@ export function EditAnimalForm({
     const targetWeaningDate = (months != null && months >= 12) ? undefined : (sanitizeDate(form.targetWeaningDate) || undefined);
     const updated = {
       ...current,
-      name: (form.name || "").trim() || undefined,
+      name: (form.name || "").trim(),
       species: form.species,
       sex: validSex,
       dob,
@@ -406,7 +411,10 @@ export function RegisterAnimalForm({
   const [duplicateConfirmExisting, setDuplicateConfirmExisting] = useState(null);
 
   function addSubmit() {
-    if (!form.name) return;
+    const nameError = animalNameError(form.name);
+    if (nameError) { window.alert(nameError); return; }
+    const dobError = birthDateError(form.dob);
+    if (dobError) { window.alert(dobError); return; }
     const {
       currentPasture,
       purchasePrice: _pp,
@@ -462,7 +470,10 @@ export function RegisterAnimalForm({
   }
 
   function add() {
-    if (!form.name) return;
+    const nameError = animalNameError(form.name);
+    if (nameError) { window.alert(nameError); return; }
+    const dobError = birthDateError(form.dob);
+    if (dobError) { window.alert(dobError); return; }
     const existing = findDuplicateAnimal(form, animals);
     if (existing) {
       setDuplicateConfirmExisting(existing);

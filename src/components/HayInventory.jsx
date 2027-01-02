@@ -16,6 +16,7 @@ import {
   emptyDelivery,
   emptyUsage,
   hayYearOptions,
+  hayDailyRateFromHistory,
   hayYearlyTotals,
   inventoryTotals,
   logToEditForm,
@@ -35,7 +36,15 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
   const [showHistory, setShowHistory] = useState(false);
   const [editingLogId, setEditingLogId] = useState(null);
   const [logEditForm, setLogEditForm] = useState(null);
-  const [dailyRate, setDailyRate] = useState("5");
+  const rateStorageKey = `herd_ledger_hay_daily_rate:${user?.id || "guest"}`;
+  const [dailyRateOverride, setDailyRateOverride] = useState(() => {
+    try {
+      const saved = localStorage.getItem(rateStorageKey);
+      return saved == null ? null : saved;
+    } catch {
+      return null;
+    }
+  });
   const [saving, setSaving] = useState(false);
   const [countEditType, setCountEditType] = useState(null);
   const [countEditValue, setCountEditValue] = useState("");
@@ -47,9 +56,28 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
   const yearOptions = hayYearOptions(hayLogs, pastureFeedLogs, currentYear);
   const selectedYear = yearOptions.includes(yearView) ? yearView : currentYear;
   const yearly = hayYearlyTotals({ hayLots, hayLogs, pastureFeedLogs, year: selectedYear });
+  const calculatedRate = hayDailyRateFromHistory({
+    hayLots,
+    hayLogs,
+    pastureFeedLogs,
+    today: todayLocalISODate(),
+  });
+  const dailyRate = dailyRateOverride != null
+    ? dailyRateOverride
+    : (calculatedRate.rate != null ? String(calculatedRate.rate) : "");
   const rate = Number(dailyRate) || 0;
   const daysRemaining = rate > 0 && totalBales > 0 ? Math.floor(totalBales / rate) : null;
   const lowStock = daysRemaining !== null && daysRemaining < 30;
+
+  function persistDailyRateOverride(value) {
+    setDailyRateOverride(value);
+    try {
+      if (value == null) localStorage.removeItem(rateStorageKey);
+      else localStorage.setItem(rateStorageKey, value);
+    } catch {
+      // Rate override is best-effort; the calculated value still works without storage.
+    }
+  }
 
   const pastureOptions = pastures || [];
   const sortedLogs = [...hayLogs]
@@ -914,21 +942,35 @@ export default function HayInventory({ hayLots, setHayLots, hayLogs, setHayLogs,
         <div style={{ fontFamily: "'Playfair Display', serif", fontWeight: 700, color: "var(--ink)", fontSize: "0.95rem", marginBottom: 10 }}>
           Daily Consumption Rate
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <Input
-            label=""
-            type="number"
-            min="0"
-            step="0.5"
-            value={dailyRate}
-            onChange={e => setDailyRate(e.target.value)}
-            style={{ width: 90 }}
-            placeholder="5"
-          />
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ width: 90, flexShrink: 0 }}>
+            <Input
+              label=""
+              type="number"
+              min="0"
+              step="0.1"
+              value={dailyRate}
+              onChange={e => persistDailyRateOverride(e.target.value)}
+              placeholder=""
+            />
+          </div>
           <span style={{ color: "var(--muted)", fontSize: "0.9rem" }}>bales / day</span>
+          {dailyRateOverride != null && (
+            <button
+              type="button"
+              onClick={() => persistDailyRateOverride(null)}
+              style={{ background: "none", border: "none", padding: 0, color: "var(--green)", fontWeight: 700, fontSize: "0.82rem", cursor: "pointer", fontFamily: "inherit" }}
+            >
+              Use last 7 days
+            </button>
+          )}
         </div>
         <div style={{ fontSize: "0.76rem", color: "var(--muted)", marginTop: 6 }}>
-          Used to calculate days of hay remaining.
+          {calculatedRate.balesFed > 0
+            ? `Based on last 7 days: ${calculatedRate.balesFed.toLocaleString()} bales fed.`
+            : "No hay fed in the last 7 days."}
+          {" "}Used to calculate days of hay remaining.
+          {dailyRateOverride != null ? " This rate was edited by hand." : ""}
         </div>
       </Card>
 

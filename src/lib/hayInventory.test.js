@@ -7,6 +7,7 @@ import {
   applyPastureHayFeed,
   deliveredQuantityForLot,
   displayHayLogNotes,
+  hayDailyRateFromHistory,
   hayYearlyTotals,
   inventoryTotals,
   lotFromEditForm,
@@ -714,5 +715,50 @@ describe("delivery display and yearly totals", () => {
     });
     assert.equal(totals.usedRound, 5);
     assert.equal(deliveredQuantityForLot(counted.hayLots.find(lot => lot.id === "lot-33"), logs), 33);
+  });
+});
+
+describe("daily rate from last 7 days", () => {
+  const lots = [
+    { id: "lot-round", type: "Hay", baleType: "round", quantity: 40, weightPerBale: 1200, createdAt: "2026-12-01T00:00:00Z" },
+  ];
+
+  it("divides bales fed in the last 7 days by 7 and rounds to 1 decimal", () => {
+    const hayLogs = [
+      { id: "u1", lotId: "lot-round", action: "usage", quantity: 10, date: "2027-01-02" },
+      { id: "old", lotId: "lot-round", action: "usage", quantity: 20, date: "2026-12-25" },
+      { id: "adj", lotId: "lot-round", action: "adjustment", quantity: 4, date: "2027-01-01", notes: "Count adjustment (−4)" },
+    ];
+    const pastureFeedLogs = {
+      North: [{ id: "feed-1", feedType: "Round Bale", quantity: 4, date: "2026-12-30" }],
+    };
+    const linked = applyPastureHayFeed({
+      hayLots: lots,
+      hayLogs,
+      feedEntry: pastureFeedLogs.North[0],
+      pastureName: "North",
+      createId: () => "linked-1",
+    });
+    const result = hayDailyRateFromHistory({
+      hayLots: linked.hayLots,
+      hayLogs: linked.hayLogs,
+      pastureFeedLogs,
+      today: "2027-01-02",
+    });
+    assert.equal(result.fromDate, "2026-12-27");
+    assert.equal(result.balesFed, 14);
+    assert.equal(result.rate, 2);
+    assert.equal(result.usedRound, 14);
+  });
+
+  it("returns no rate when nothing was fed in the last 7 days", () => {
+    const result = hayDailyRateFromHistory({
+      hayLots: lots,
+      hayLogs: [{ id: "old", lotId: "lot-round", action: "usage", quantity: 7, date: "2026-12-20" }],
+      pastureFeedLogs: {},
+      today: "2027-01-02",
+    });
+    assert.equal(result.balesFed, 0);
+    assert.equal(result.rate, null);
   });
 });

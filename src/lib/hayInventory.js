@@ -127,27 +127,36 @@ export function hayYearOptions(hayLogs, pastureFeedLogs, currentYear) {
   return [...years].sort((a, b) => b.localeCompare(a));
 }
 
+function dateInWindow(date, fromDate, toDate) {
+  const day = String(date || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  if (fromDate && day < fromDate) return false;
+  if (toDate && day > toDate) return false;
+  return true;
+}
+
+function shiftISODate(iso, days) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+  if (!match) return null;
+  const dt = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  dt.setDate(dt.getDate() + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+
 /**
- * Yearly delivered comes from delivery logs. Yearly used counts each manual
- * usage log and each pasture hay feeding once. Linked usage logs are skipped
- * when the pasture feeding itself is counted, and count-baseline markers are
- * ignored.
+ * Used bales in a date window. Manual usage logs and pasture hay feedings are
+ * each counted once. Linked usage logs are skipped when the pasture feeding
+ * itself is counted, and count-baseline markers and count adjustments are ignored.
  */
-export function hayYearlyTotals({ hayLots, hayLogs, pastureFeedLogs, year }) {
-  const selectedYear = String(year || "");
+export function hayUsedTotals({ hayLots, hayLogs, pastureFeedLogs, fromDate, toDate, year }) {
   const lotsById = new Map((hayLots || []).map(lot => [lot.id, lot]));
-  const delivered = { round: 0, square: 0, other: 0 };
   const used = { round: 0, square: 0, other: 0 };
   const feeds = flattenPastureFeedLogs(pastureFeedLogs).filter(entry => isHayFeedType(entry.feedType));
   const countedFeedIds = new Set();
-
-  for (const log of hayLogs || []) {
-    if (log.action !== "delivery" || yearOf(log.date) !== selectedYear) continue;
-    addBaleQty(delivered, lotsById.get(log.lotId)?.baleType, log.quantity);
-  }
+  const inWindow = (date) => year ? yearOf(date) === String(year) : dateInWindow(date, fromDate, toDate);
 
   for (const entry of feeds) {
-    if (yearOf(entry.date) !== selectedYear) continue;
+    if (!inWindow(entry.date)) continue;
     countedFeedIds.add(String(entry.id));
     const linked = linkedHayLogsForPastureFeed(hayLogs, entry.id)
       .filter(log => log.action === "usage" && !isCountBaselineLog(log) && (Number(log.quantity) || 0) > 0);
@@ -163,22 +172,55 @@ export function hayYearlyTotals({ hayLots, hayLogs, pastureFeedLogs, year }) {
   for (const log of hayLogs || []) {
     if (log.action !== "usage" || isCountBaselineLog(log)) continue;
     if ((Number(log.quantity) || 0) <= 0) continue;
-    if (yearOf(log.date) !== selectedYear) continue;
+    if (!inWindow(log.date)) continue;
     const feedId = hayLogPastureFeedId(log.notes);
     if (feedId && countedFeedIds.has(feedId)) continue;
     addBaleQty(used, lotsById.get(log.lotId)?.baleType, log.quantity);
   }
 
   return {
-    deliveredRound: delivered.round,
-    deliveredSquare: delivered.square,
-    deliveredOther: delivered.other,
-    deliveredTotal: delivered.round + delivered.square + delivered.other,
     usedRound: used.round,
     usedSquare: used.square,
     usedOther: used.other,
     usedTotal: used.round + used.square + used.other,
   };
+}
+
+/**
+ * Yearly delivered comes from delivery logs. Yearly used uses the same
+ * once-only counting as the daily rate.
+ */
+export function hayYearlyTotals({ hayLots, hayLogs, pastureFeedLogs, year }) {
+  const selectedYear = String(year || "");
+  const lotsById = new Map((hayLots || []).map(lot => [lot.id, lot]));
+  const delivered = { round: 0, square: 0, other: 0 };
+
+  for (const log of hayLogs || []) {
+    if (log.action !== "delivery" || yearOf(log.date) !== selectedYear) continue;
+    addBaleQty(delivered, lotsById.get(log.lotId)?.baleType, log.quantity);
+  }
+
+  const used = hayUsedTotals({ hayLots, hayLogs, pastureFeedLogs, year: selectedYear });
+  return {
+    deliveredRound: delivered.round,
+    deliveredSquare: delivered.square,
+    deliveredOther: delivered.other,
+    deliveredTotal: delivered.round + delivered.square + delivered.other,
+    ...used,
+  };
+}
+
+/** Last 7 calendar days, including today. Rate is total bales fed divided by 7, to 1 decimal. */
+export function hayDailyRateFromHistory({ hayLots, hayLogs, pastureFeedLogs, today }) {
+  const toDate = String(today || "");
+  const fromDate = shiftISODate(toDate, -6);
+  if (!fromDate || !toDate) {
+    return { fromDate: null, toDate: null, balesFed: 0, rate: null, usedRound: 0, usedSquare: 0, usedOther: 0 };
+  }
+  const used = hayUsedTotals({ hayLots, hayLogs, pastureFeedLogs, fromDate, toDate });
+  const balesFed = used.usedTotal;
+  const rate = balesFed > 0 ? Math.round((balesFed / 7) * 10) / 10 : null;
+  return { fromDate, toDate, balesFed, rate, ...used };
 }
 
 export function inventoryTotals(hayLots) {

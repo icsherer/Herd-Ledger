@@ -24,6 +24,15 @@ import { Card, Badge, Btn, Input, Select, Textarea, PastureCombo, SectionTitle }
 import ContactPicker from "./ContactPicker.jsx";
 import AnimalCostCard from "./AnimalCostCard.jsx";
 import { supabase } from "../supabase";
+import {
+  ANIMAL_DOCUMENTS_BUCKET,
+  assertUploadAllowed,
+  isPdfDocument,
+  readFileAsDataUrl,
+  removeStoredDocument,
+  resolveDocumentUrl,
+  uploadAnimalPhoto,
+} from "../lib/animalStorage.js";
 import { sanitizeDate, sanitizeBirthDate, isValidDate, fixBreedingDueTwoDigitYear, DATE_WARN_INVALID, todayLocalISODate, localISODatePlusDays } from "../lib/dateUtils.js";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
 
@@ -704,8 +713,6 @@ export function RegisterAnimalForm({
 
 const HORSE_DOCUMENT_TYPES = ["Registration Papers", "Coggins Test", "Health Certificate", "Brand Inspection", "Vaccination Record", "Insurance", "Other"];
 const GENERAL_DOCUMENT_TYPES = ["Health Certificate", "Registration Papers", "Brand Inspection", "Vaccination Record", "Purchase Receipt", "Lease Agreement", "Insurance", "Other"];
-const ANIMAL_DOCUMENTS_BUCKET = "animal-documents";
-const ANIMAL_PHOTOS_BUCKET = "animal-photos";
 
 // ── Animals ───────────────────────────────────────────────────────────────────
 export default function Animals({ animals, setAnimals, offspring, setOffspring, gestations, setGestations, user, viewingAnimal, setViewingAnimal, search: searchProp, setSearch: setSearchProp, filterHeatDue = false, setFilterHeatDue, defaultSpecies = "Cattle", feederPrograms, setFeederPrograms, setTab, setFeederPreselectAnimalId, setFeederBulkAnimalIds, setExpenses, settings, setSettings, pastures, setNotes, promptAddOffspring, setPromptAddOffspring, contacts = [], setContacts, isProUser = false, setShowUpgradeModal }) {
@@ -941,7 +948,36 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
   const [documentFormFile, setDocumentFormFile] = useState(null);
   const [documentUploading, setDocumentUploading] = useState(false);
   const [documentPreview, setDocumentPreview] = useState(null); // selected doc object for preview modal
+  const [documentPreviewUrl, setDocumentPreviewUrl] = useState(null);
+  const [documentPreviewLoading, setDocumentPreviewLoading] = useState(false);
   const [documentDeleteConfirmId, setDocumentDeleteConfirmId] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    if (!documentPreview) {
+      setDocumentPreviewUrl(null);
+      setDocumentPreviewLoading(false);
+      return undefined;
+    }
+    if (documentPreview.fileData) {
+      setDocumentPreviewUrl(documentPreview.fileData);
+      setDocumentPreviewLoading(false);
+      return undefined;
+    }
+    setDocumentPreviewUrl(null);
+    setDocumentPreviewLoading(true);
+    resolveDocumentUrl(supabase, documentPreview)
+      .then((url) => {
+        if (cancelled) return;
+        setDocumentPreviewUrl(url);
+        setDocumentPreviewLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setDocumentPreviewUrl(null);
+        setDocumentPreviewLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [documentPreview]);
   const documentFileInputRef = useRef(null);
   const [runningWithBullPrompt, setRunningWithBullPrompt] = useState(null);
   const [runningWithBullStep, setRunningWithBullStep] = useState("ask");
@@ -2749,23 +2785,28 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                   if (!file) return;
                   setPhotoUploading(true);
                   try {
-                    const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
-                    const path = `${a.id}/photo.${ext}`;
-                    const { error } = await supabase.storage
-                      .from(ANIMAL_PHOTOS_BUCKET)
-                      .upload(path, file, { contentType: file.type || "image/jpeg", upsert: true });
-                    if (error) throw new Error(error.message);
-                    const { data: urlData } = supabase.storage
-                      .from(ANIMAL_PHOTOS_BUCKET)
-                      .getPublicUrl(path);
-                    setAnimals(prev => prev.map(an => {
-                      if (an.id !== a.id) return an;
-                      return { ...an, photoUrl: urlData.publicUrl, photo: undefined };
-                    }));
-                    setViewing(prev => {
-                      if (!prev || prev.id !== a.id) return prev;
-                      return { ...prev, photoUrl: urlData.publicUrl, photo: undefined };
-                    });
+                    assertUploadAllowed(file, "photo");
+                    if (!user || user.isGuest) {
+                      const dataUrl = await readFileAsDataUrl(file);
+                      setAnimals(prev => prev.map(an => {
+                        if (an.id !== a.id) return an;
+                        return { ...an, photo: dataUrl, photoUrl: undefined };
+                      }));
+                      setViewing(prev => {
+                        if (!prev || prev.id !== a.id) return prev;
+                        return { ...prev, photo: dataUrl, photoUrl: undefined };
+                      });
+                    } else {
+                      const uploaded = await uploadAnimalPhoto(supabase, a.id, file);
+                      setAnimals(prev => prev.map(an => {
+                        if (an.id !== a.id) return an;
+                        return { ...an, photoUrl: uploaded.publicUrl, photo: undefined };
+                      }));
+                      setViewing(prev => {
+                        if (!prev || prev.id !== a.id) return prev;
+                        return { ...prev, photoUrl: uploaded.publicUrl, photo: undefined };
+                      });
+                    }
                   } catch (err) {
                     alert(err?.message || "Failed to process image");
                   } finally {
@@ -3615,20 +3656,19 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                       if (documentFormFile) {
                         setDocumentUploading(true);
                         try {
-                          if (user) {
+                          const mime = assertUploadAllowed(documentFormFile, "document");
+                          if (user && !user.isGuest) {
                             const ext = documentFormFile.name.split(".").pop()?.toLowerCase() || "bin";
                             const path = `${a.id}/${docId}.${ext}`;
-                            const { error } = await supabase.storage.from(ANIMAL_DOCUMENTS_BUCKET).upload(path, documentFormFile, { contentType: documentFormFile.type || "application/octet-stream", upsert: true });
+                            const { error } = await supabase.storage.from(ANIMAL_DOCUMENTS_BUCKET).upload(path, documentFormFile, { contentType: mime, upsert: true });
                             if (error) throw new Error(error.message);
                             storagePath = path;
                             fileName = documentFormFile.name;
-                            mimeType = documentFormFile.type || "";
+                            mimeType = mime;
                           } else {
-                            const reader = new FileReader();
-                            await new Promise((res, rej) => { reader.onload = () => res(reader.result); reader.onerror = rej; reader.readAsDataURL(documentFormFile); });
-                            fileData = reader.result;
+                            fileData = await readFileAsDataUrl(documentFormFile);
                             fileName = documentFormFile.name;
-                            mimeType = documentFormFile.type || "";
+                            mimeType = mime;
                           }
                         } catch (err) {
                           alert(err?.message || "Upload failed");
@@ -3713,8 +3753,8 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                     <div style={{ display: "flex", gap: "10px" }}>
                       <Btn size="sm" variant="danger" onClick={async () => {
                         const doc = (a.documents || []).find(d => d.id === documentDeleteConfirmId);
-                        if (doc?.storagePath && user) {
-                          try { await supabase.storage.from(ANIMAL_DOCUMENTS_BUCKET).remove([doc.storagePath]); } catch {
+                        if (doc && user && !user.isGuest) {
+                          try { await removeStoredDocument(supabase, doc); } catch {
                             // Document row is still removed from the animal record if storage delete fails.
                           }
                         }
@@ -3729,10 +3769,7 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                 </div>
               )}
               {documentPreview && (() => {
-                const previewUrl = documentPreview.storagePath
-                  ? supabase.storage.from(ANIMAL_DOCUMENTS_BUCKET).getPublicUrl(documentPreview.storagePath).data.publicUrl
-                  : (documentPreview.fileData || null);
-                const previewMime = documentPreview.mimeType || "image/jpeg";
+                const previewUrl = documentPreviewUrl;
                 const previewName = documentPreview.documentName || "Document";
                 return (
                   <div key="doc-preview-modal" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.85)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", zIndex: 1001 }} onClick={() => setDocumentPreview(null)}>
@@ -3740,8 +3777,10 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
                       <Btn size="sm" variant="ghost" onClick={() => setDocumentPreview(null)} style={{ color: "#fff" }}>Close</Btn>
                     </div>
                     <div style={{ maxWidth: "95vw", maxHeight: "85vh", overflow: "auto", display: "flex", alignItems: "center", justifyContent: "center" }} onClick={e => e.stopPropagation()}>
-                      {previewUrl ? (
-                        previewMime === "application/pdf" ? (
+                      {documentPreviewLoading ? (
+                        <p style={{ color: "#fff", fontSize: "16px" }}>Loading document…</p>
+                      ) : previewUrl ? (
+                        isPdfDocument(documentPreview, previewUrl) ? (
                           <iframe src={previewUrl} title={previewName} style={{ width: "90vw", height: "80vh", border: "none", background: "#fff" }} />
                         ) : (
                           <img src={previewUrl} alt={previewName} style={{ maxWidth: "90vw", maxHeight: "80vh", objectFit: "contain" }} />

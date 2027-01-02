@@ -154,6 +154,106 @@ async function removeUserStorageFiles(
   }
 }
 
+const ACCOUNT_TABLES = [
+  "animal_history",
+  "hay_sales",
+  "hay_harvest_moves",
+  "hay_harvests",
+  "hay_inventory_logs",
+  "hay_inventory_lots",
+  "pasture_feed_logs",
+  "transactions",
+  "bill_of_sales",
+  "expenses",
+  "feeder_programs",
+  "gestations",
+  "tasks",
+  "notes",
+  "load_sales",
+  "contacts",
+  "pastures",
+  "offspring",
+  "user_settings",
+  "user_data",
+  "animals",
+  "subscriptions",
+];
+
+async function deleteUserRows(
+  supabaseUrl: string,
+  serviceRoleKey: string,
+  userId: string,
+): Promise<void> {
+  for (const table of ACCOUNT_TABLES) {
+    const res = await fetch(
+      `${supabaseUrl}/rest/v1/${table}?user_id=eq.${userId}`,
+      {
+        method: "DELETE",
+        headers: {
+          apikey: serviceRoleKey,
+          Authorization: `Bearer ${serviceRoleKey}`,
+          Prefer: "return=minimal",
+        },
+      },
+    );
+    if (!res.ok) {
+      throw new Error(`Failed to delete ${table}: ${await res.text()}`);
+    }
+  }
+}
+
+async function removeOwnedStorageFiles(
+  supabaseUrl: string,
+  serviceRoleKey: string,
+  userId: string,
+): Promise<void> {
+  for (const bucket of STORAGE_BUCKETS) {
+    const paths: string[] = [];
+    const folders = [""];
+    while (folders.length > 0) {
+      const prefix = folders.pop() || "";
+      const listRes = await fetch(`${supabaseUrl}/storage/v1/object/list/${bucket}`, {
+        method: "POST",
+        headers: {
+          apikey: serviceRoleKey,
+          Authorization: `Bearer ${serviceRoleKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ prefix, limit: 1000 }),
+      });
+      if (!listRes.ok) {
+        throw new Error(`Failed to list ${bucket}: ${await listRes.text()}`);
+      }
+      const listed = await listRes.json();
+      for (const item of listed || []) {
+        if (!item?.name) continue;
+        const path = prefix ? `${prefix}/${item.name}` : String(item.name);
+        if (item.id == null && !item.metadata) {
+          folders.push(path);
+          continue;
+        }
+        if (!item.owner || item.owner === userId || item.owner_id === userId) {
+          // Only delete files owned by this user. Ownerless files are left in place.
+          if (item.owner === userId || item.owner_id === userId) paths.push(path);
+        }
+      }
+    }
+    if (paths.length === 0) continue;
+    const removeRes = await fetch(`${supabaseUrl}/storage/v1/object/${bucket}`, {
+      method: "DELETE",
+      headers: {
+        apikey: serviceRoleKey,
+        Authorization: `Bearer ${serviceRoleKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ prefixes: paths }),
+    });
+    if (!removeRes.ok) {
+      throw new Error(`Failed to delete ${bucket} files: ${await removeRes.text()}`);
+    }
+  }
+}
+
 async function storedCustomerId(
   supabaseUrl: string,
   serviceRoleKey: string,
@@ -252,9 +352,10 @@ Deno.serve(async (req: Request) => {
   });
 
   try {
-    await cancelStripeSubscriptionsForUser(supabaseUrl, serviceRoleKey, user.id);
+    await removeOwnedStorageFiles(supabaseUrl, serviceRoleKey, user.id);
+    await removeUserStorageFiles(supabaseUrl, serviceRoleKey, user.id);
   } catch (err) {
-    console.error("delete-account Stripe cancel failed", err);
+    console.error("delete-account storage cleanup failed", err);
     return new Response(JSON.stringify({ error: String(err) }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -262,9 +363,22 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    await removeUserStorageFiles(supabaseUrl, serviceRoleKey, user.id);
+    await deleteUserRows(supabaseUrl, serviceRoleKey, user.id);
   } catch (err) {
-    console.error("delete-account storage cleanup failed", err);
+    console.error("delete-account data cleanup failed", err);
+    return new Response(JSON.stringify({ error: String(err) }), {
+      status: 500,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+
+  // Cancel Stripe only after files and rows are gone, and before the auth user is deleted.
+  // If Stripe fails, the auth user remains so the person is not left without an account
+  // while a subscription is still active. Retrying delete-account finishes the remaining steps.
+  try {
+    await cancelStripeSubscriptionsForUser(supabaseUrl, serviceRoleKey, user.id);
+  } catch (err) {
+    console.error("delete-account Stripe cancel failed", err);
     return new Response(JSON.stringify({ error: String(err) }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },

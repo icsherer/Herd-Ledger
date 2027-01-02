@@ -5232,7 +5232,12 @@ export default function Animals({ animals, setAnimals, offspring, setOffspring, 
         ops.push(supabase.from('gestations').delete().in('id', gestationIdsToDelete).eq('user_id', user.id));
       }
       const results = await Promise.all(ops);
-      results.forEach(({ error }) => { if (error) console.error('[DB] bulkDelete error:', error); });
+      const failed = results.find(({ error }) => error);
+      if (failed?.error) {
+        console.error('[DB] bulkDelete error:', failed.error);
+        window.alert("Could not delete the selected animals. Check your connection and try again.");
+        return;
+      }
     }
 
     setAnimals(prev => prev.filter(a => !idSet.has(a.id)));

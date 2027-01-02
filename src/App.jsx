@@ -13,6 +13,7 @@ import {
   loadHayInventory, loadHayProduction, loadSubscription, logAnimalHistory,
 } from './lib/db.js';
 import { animalsNeedingHistorySnapshot } from "./lib/animalHistory.js";
+import { SAVE_DEBOUNCE_MS, runSaveWithRetry, saveStatusLabel, shouldWarnBeforeUnload } from "./lib/saveQueue.js";
 import Dashboard from "./components/Dashboard.jsx";
 import Animals from "./components/Animals.jsx";
 import Gestation from "./components/Gestation.jsx";
@@ -252,6 +253,8 @@ export default function App() {
   const saveStatusTimeoutRef = useRef(null);
   const saveIndicatorEnabled = useRef(false);
   const saveErrorSticky = useRef(false);
+  const pendingSaves = useRef(0);
+  const animalsSaveRef = useRef(Promise.resolve());
 
   const isGuest = user?.isGuest === true;
   const isProUser = subscription.status === 'active' || subscription.status === 'trialing' || subscription.grandfathered;
@@ -290,12 +293,24 @@ export default function App() {
   }
 
   function completeSave() {
+    if (pendingSaves.current > 0) return;
     // Keep a prior failure visible until a later save succeeds.
     if (!saveIndicatorEnabled.current && !saveErrorSticky.current) return;
     saveErrorSticky.current = false;
     setSaveStatus("saved");
     if (saveStatusTimeoutRef.current) clearTimeout(saveStatusTimeoutRef.current);
     saveStatusTimeoutRef.current = setTimeout(() => setSaveStatus(null), 2000);
+  }
+
+  function beginSave() {
+    pendingSaves.current += 1;
+    setSaveStatus("saving");
+  }
+
+  function finishSave(ok) {
+    pendingSaves.current = Math.max(0, pendingSaves.current - 1);
+    if (!ok) markSaveFailed();
+    else completeSave();
   }
 
   // Persist one key to Supabase (user_data table). No-op for guest or missing session.
@@ -456,8 +471,6 @@ export default function App() {
     });
   }, [user?.id, user?.isGuest, loadAttempt]); // eslint-disable-line react-hooks/exhaustive-deps -- user object identity changes more often than id/guest; reload is keyed off those fields
 
-  const PERSIST_DEBOUNCE_MS = 2000;
-
   // Tracks when data was last loaded or persisted — used to detect external DB changes
   const lastLoadedAt = useRef(0);
 
@@ -536,9 +549,10 @@ export default function App() {
     console.log('[PERSIST] animals fired — user:', !!user, 'loadDone:', initialLoadDone.current, 'isGuest:', user?.isGuest);
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
+    setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
-      if (saveIndicatorEnabled.current) setSaveStatus("saving");
-      try {
+      beginSave();
+      const save = runSaveWithRetry(async () => {
         await persistAnimals(user.id, animalsRef.current, {
           lastLoadedAt: lastLoadedAt.current,
           onStaleData: async () => {
@@ -551,137 +565,165 @@ export default function App() {
         const changedAnimals = animalsNeedingHistorySnapshot(lastHistoryAnimals.current, animalsRef.current);
         if (changedAnimals.length > 0) logAnimalHistory(user.id, changedAnimals);
         lastHistoryAnimals.current = animalsRef.current;
-        completeSave();
-      } catch { markSaveFailed(); }
-    }, PERSIST_DEBOUNCE_MS);
+      });
+      animalsSaveRef.current = save.catch(() => {});
+      try {
+        await save;
+        finishSave(true);
+      } catch { finishSave(false); }
+    }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, animals]);
+  }, [user, animals]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
+    setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
-      if (saveIndicatorEnabled.current) setSaveStatus("saving");
-      try { await persistGestations(user.id, gestationsRef.current); completeSave(); }
-      catch { markSaveFailed(); }
-    }, PERSIST_DEBOUNCE_MS);
+      beginSave();
+      try {
+        await animalsSaveRef.current;
+        await runSaveWithRetry(() => persistGestations(user.id, gestationsRef.current));
+        finishSave(true);
+      } catch { finishSave(false); }
+    }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, gestations]);
+  }, [user, gestations]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
+    setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
-      if (saveIndicatorEnabled.current) setSaveStatus("saving");
-      try { await persistNotes(user.id, notesRef.current); completeSave(); }
-      catch { markSaveFailed(); }
-    }, PERSIST_DEBOUNCE_MS);
+      beginSave();
+      try { await runSaveWithRetry(() => persistNotes(user.id, notesRef.current)); finishSave(true); }
+      catch { finishSave(false); }
+    }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, notes]);
+  }, [user, notes]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
+    setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
-      if (saveIndicatorEnabled.current) setSaveStatus("saving");
-      try { await persistOffspring(user.id, offspringRef.current); completeSave(); }
-      catch { markSaveFailed(); }
-    }, PERSIST_DEBOUNCE_MS);
+      beginSave();
+      try { await runSaveWithRetry(() => persistOffspring(user.id, offspringRef.current)); finishSave(true); }
+      catch { finishSave(false); }
+    }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, offspring]);
+  }, [user, offspring]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
+    setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
-      if (saveIndicatorEnabled.current) setSaveStatus("saving");
-      try { await persistSettings(user.id, settingsRef.current); completeSave(); }
-      catch { markSaveFailed(); }
-    }, PERSIST_DEBOUNCE_MS);
+      beginSave();
+      try { await runSaveWithRetry(() => persistSettings(user.id, settingsRef.current)); finishSave(true); }
+      catch { finishSave(false); }
+    }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, settings]);
+  }, [user, settings]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
+    setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
-      if (saveIndicatorEnabled.current) setSaveStatus("saving");
-      try { await persistFeederPrograms(user.id, feederProgramsRef.current); completeSave(); }
-      catch { markSaveFailed(); }
-    }, PERSIST_DEBOUNCE_MS);
+      beginSave();
+      try { await runSaveWithRetry(() => persistFeederPrograms(user.id, feederProgramsRef.current)); finishSave(true); }
+      catch { finishSave(false); }
+    }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, feederPrograms]);
+  }, [user, feederPrograms]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
+    setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
-      if (saveIndicatorEnabled.current) setSaveStatus("saving");
-      try { await persistPastures(user.id, pasturesRef.current, pastureBaleCountsRef.current); completeSave(); }
-      catch { markSaveFailed(); }
-    }, PERSIST_DEBOUNCE_MS);
+      beginSave();
+      try { await runSaveWithRetry(() => persistPastures(user.id, pasturesRef.current, pastureBaleCountsRef.current)); finishSave(true); }
+      catch { finishSave(false); }
+    }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, pastures, pastureBaleCounts]);
+  }, [user, pastures, pastureBaleCounts]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
+    setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
-      if (saveIndicatorEnabled.current) setSaveStatus("saving");
-      try { await persistPastureFeedLogs(user.id, pastureFeedLogsRef.current); completeSave(); }
-      catch { markSaveFailed(); }
-    }, PERSIST_DEBOUNCE_MS);
+      beginSave();
+      try { await runSaveWithRetry(() => persistPastureFeedLogs(user.id, pastureFeedLogsRef.current)); finishSave(true); }
+      catch { finishSave(false); }
+    }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, pastureFeedLogs]);
+  }, [user, pastureFeedLogs]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
+    setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
-      if (saveIndicatorEnabled.current) setSaveStatus("saving");
-      try { await persistExpenses(user.id, expensesRef.current); completeSave(); }
-      catch { markSaveFailed(); }
-    }, PERSIST_DEBOUNCE_MS);
+      beginSave();
+      try { await runSaveWithRetry(() => persistExpenses(user.id, expensesRef.current)); finishSave(true); }
+      catch { finishSave(false); }
+    }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, expenses]);
+  }, [user, expenses]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
+    setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
-      if (saveIndicatorEnabled.current) setSaveStatus("saving");
-      try { await persistLoadSales(user.id, loadSalesRef.current); completeSave(); }
-      catch { markSaveFailed(); }
-    }, PERSIST_DEBOUNCE_MS);
+      beginSave();
+      try { await runSaveWithRetry(() => persistLoadSales(user.id, loadSalesRef.current)); finishSave(true); }
+      catch { finishSave(false); }
+    }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, loadSales]);
+  }, [user, loadSales]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
+    setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
-      if (saveIndicatorEnabled.current) setSaveStatus("saving");
-      try { await persistTasks(user.id, tasksRef.current); completeSave(); }
-      catch { markSaveFailed(); }
-    }, PERSIST_DEBOUNCE_MS);
+      beginSave();
+      try { await runSaveWithRetry(() => persistTasks(user.id, tasksRef.current)); finishSave(true); }
+      catch { finishSave(false); }
+    }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, tasks]);
+  }, [user, tasks]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); return; }
+    setSaveStatus(prev => (prev === "error" ? prev : "unsaved"));
     const t = setTimeout(async () => {
-      if (saveIndicatorEnabled.current) setSaveStatus("saving");
-      try { await persistContacts(user.id, contactsRef.current); completeSave(); }
-      catch { markSaveFailed(); }
-    }, PERSIST_DEBOUNCE_MS);
+      beginSave();
+      try { await runSaveWithRetry(() => persistContacts(user.id, contactsRef.current)); finishSave(true); }
+      catch { finishSave(false); }
+    }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [user, contacts]);
+  }, [user, contacts]); // eslint-disable-line react-hooks/exhaustive-deps -- save helpers are recreated each render; the effect is keyed off the saved collection
 
   useEffect(() => {
     if (!user || !initialLoadDone.current) return;
     if (user.isGuest) { if (persistGuest()) completeSave(); else markSaveFailed(); }
   }, [user, hayLots, hayLogs, hayHarvests, hayHarvestMoves, haySales]);
+
+  useEffect(() => {
+    const warn = (event) => {
+      if (!shouldWarnBeforeUnload(saveStatus) && pendingSaves.current === 0) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [saveStatus]);
 
   // Mirror loadDone into the ref AFTER all persist effects run (effects fire in source order).
   // This ensures persist effects see initialLoadDone.current === false on the first post-load
@@ -837,11 +879,7 @@ export default function App() {
             }),
           }}
         >
-          {saveStatus === "saving" && (
-            <><span style={{ animation: "hl-spinner-pulse 1s ease-in-out infinite", display: "inline-block" }}>●</span>Saving...</>
-          )}
-          {saveStatus === "saved" && "✓ Saved"}
-          {saveStatus === "error" && "⚠ Save failed — check connection"}
+          {saveStatusLabel(saveStatus)}
         </div>
       )}
     </div>

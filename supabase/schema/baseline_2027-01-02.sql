@@ -1,0 +1,308 @@
+-- Baseline snapshot of public schema columns as of 2027-01-02.
+-- Generated read-only from the live Herd Ledger database.
+-- DO NOT APPLY THIS FILE TO PRODUCTION. It documents tables that already exist.
+-- It is not a migration and is not under supabase/migrations.
+
+-- public.animal_history
+--   id bigint not null
+--   animal_id text
+--   user_id uuid not null
+--   action text not null
+--   snapshot jsonb not null
+--   changed_at timestamp with time zone default now()
+
+-- public.animals
+--   id text not null
+--   user_id uuid not null
+--   name text
+--   tag text
+--   species text
+--   breed text
+--   sex text
+--   dob date
+--   notes text
+--   created_at timestamp with time zone default now()
+--   updated_at timestamp with time zone default now()
+--   extra_data jsonb
+--   deleted_at timestamp with time zone
+
+-- public.bill_of_sales
+--   id uuid not null default gen_random_uuid()
+--   user_id uuid
+--   animal_ids ARRAY not null default '{}'::text[]
+--   buyer_contact_id uuid
+--   buyer_name text
+--   buyer_address text
+--   buyer_city text
+--   buyer_state text
+--   buyer_zip text
+--   buyer_phone text
+--   buyer_email text
+--   sale_date date
+--   sale_location text
+--   total_price numeric
+--   additional_agreements text
+--   pdf_url text
+--   created_at timestamp with time zone default now()
+
+-- public.contacts
+--   id text not null
+--   user_id uuid not null
+--   name text
+--   email text
+--   phone text
+--   ranch_company text
+--   notes text
+--   created_at timestamp with time zone default now()
+--   updated_at timestamp with time zone default now()
+
+-- public.expenses
+--   id text not null
+--   user_id uuid not null
+--   date date
+--   amount numeric
+--   animal_id text
+--   category text
+--   description text
+--   created_at timestamp with time zone default now()
+--   updated_at timestamp with time zone default now()
+--   deleted_at timestamp with time zone
+--   vendor_payee text
+--   notes text
+--   pasture_name text
+
+-- public.feeder_programs
+--   id text not null
+--   user_id uuid not null
+--   pen_name text
+--   animal_id text
+--   feed_type text
+--   start_date date
+--   adg numeric
+--   feed_conversion_ratio numeric
+--   created_at timestamp with time zone default now()
+--   updated_at timestamp with time zone default now()
+--   starting_weight numeric
+--   target_weight numeric
+--   cost_per_lb numeric
+--   daily_feed_lbs numeric
+--   additional_expenses numeric
+--   market_price_per_lb numeric
+
+-- public.gestations
+--   id text not null
+--   user_id uuid not null
+--   animal_id text
+--   sire text
+--   notes text
+--   status text
+--   due_date date
+--   breeding_date date
+--   gestation_days integer
+--   delivered_at text
+--   created_at_src text
+--   calf_notes text
+--   calf_stillborn boolean
+--   calf_recorded_at timestamp with time zone
+--   calf_birth_weight numeric
+--   calf_offspring_count integer
+--   calf_sex text
+--   calf_tag text
+--   calf_name text
+--   calf_animal_id text
+--   updated_at timestamp with time zone default now()
+--   due_date_start date
+--   due_date_end date
+--   breeding_date_end date
+--   running_with_bull boolean default false
+--   sire_animal_id text
+--   deleted_at timestamp with time zone
+
+-- public.hay_harvest_moves
+--   id uuid not null default gen_random_uuid()
+--   user_id uuid not null
+--   harvest_id uuid not null
+--   quantity numeric not null
+--   pasture_id text
+--   lot_id uuid
+--   log_id uuid
+--   moved_on date not null
+--   created_at timestamp with time zone not null default now()
+
+-- public.hay_harvests
+--   id uuid not null default gen_random_uuid()
+--   user_id uuid not null
+--   field_name text not null
+--   harvest_date date not null
+--   cutting_number text
+--   bales_produced numeric not null
+--   hay_type text not null
+--   hay_type_other text
+--   bale_type text not null
+--   bale_type_other text
+--   notes text
+--   created_at timestamp with time zone not null default now()
+--   updated_at timestamp with time zone not null default now()
+
+-- public.hay_inventory_logs
+--   id uuid not null default gen_random_uuid()
+--   user_id uuid not null
+--   lot_id uuid
+--   action text not null
+--   quantity numeric not null
+--   date date
+--   pasture_id text
+--   notes text
+--   created_at timestamp with time zone not null default now()
+
+-- public.hay_inventory_lots
+--   id uuid not null default gen_random_uuid()
+--   user_id uuid not null
+--   type text not null default 'Hay'::text
+--   bale_type text not null default 'square'::text
+--   quantity numeric not null default 0
+--   weight_per_bale_lbs numeric not null default 50
+--   cost_per_bale numeric not null default 0
+--   pasture_id text
+--   notes text
+--   created_at timestamp with time zone not null default now()
+--   home_grown boolean
+--   cutting_number text
+
+-- public.hay_sales
+--   id uuid not null default gen_random_uuid()
+--   user_id uuid not null
+--   harvest_id uuid not null
+--   quantity numeric not null
+--   buyer_name text not null
+--   sale_date date not null
+--   price_per_bale numeric
+--   total_amount numeric
+--   created_at timestamp with time zone not null default now()
+--   updated_at timestamp with time zone not null default now()
+
+-- public.load_sales
+--   id text not null
+--   user_id uuid not null
+--   date date
+--   species text
+--   buyer_name text
+--   head_count integer
+--   price_type text
+--   total_amount numeric
+--   created_at timestamp with time zone default now()
+--   updated_at timestamp with time zone default now()
+--   animal_ids jsonb default '[]'::jsonb
+--   average_weight numeric
+--   price_value numeric
+--   notes text
+
+-- public.notes
+--   id text not null
+--   user_id uuid not null
+--   title text
+--   body text
+--   date timestamp with time zone
+--   animal_id text
+--   movement_id text
+--   created_at timestamp with time zone default now()
+--   updated_at timestamp with time zone default now()
+--   deleted_at timestamp with time zone
+
+-- public.offspring
+--   id text not null
+--   user_id uuid not null
+--   data jsonb not null
+--   created_at timestamp without time zone default now()
+
+-- public.pasture_feed_logs
+--   id text not null
+--   user_id uuid not null
+--   pasture_name text
+--   cost numeric
+--   date date
+--   feed_type text
+--   quantity numeric
+--   expense_id text
+--   created_at timestamp with time zone default now()
+--   updated_at timestamp with time zone default now()
+--   notes text
+--   days_lasted integer
+--   empty_date date
+
+-- public.pastures
+--   id text not null
+--   user_id uuid not null
+--   name text not null
+--   created_at timestamp with time zone default now()
+--   updated_at timestamp with time zone default now()
+--   total_bales integer
+
+-- public.subscriptions
+--   id uuid not null default gen_random_uuid()
+--   user_id uuid not null
+--   stripe_customer_id text
+--   stripe_subscription_id text
+--   status text not null default 'free'::text
+--   plan text default 'free'::text
+--   trial_ends_at timestamp with time zone
+--   current_period_end timestamp with time zone
+--   grandfathered boolean default false
+--   created_at timestamp with time zone not null default now()
+--   updated_at timestamp with time zone not null default now()
+
+-- public.tasks
+--   id text not null
+--   user_id uuid not null
+--   name text
+--   due_date date
+--   due_time text
+--   animal_id text
+--   category text
+--   priority text
+--   recurring text
+--   pasture_name text
+--   completed boolean default false
+--   created_at timestamp with time zone default now()
+--   updated_at timestamp with time zone default now()
+--   notes text
+--   completed_at timestamp with time zone
+--   source_id text
+--   auto_generated boolean
+
+-- public.transactions
+--   id uuid not null default gen_random_uuid()
+--   user_id uuid not null
+--   type text not null
+--   amount numeric not null
+--   date date not null
+--   description text
+--   category text
+--   vendor_payee text
+--   notes text
+--   animal_id text
+--   pasture_name text
+--   source_expense_id text
+--   source_animal_id text
+--   source_sale_id text
+--   created_at timestamp with time zone default now()
+--   updated_at timestamp with time zone default now()
+--   deleted_at timestamp with time zone
+
+-- public.user_data
+--   user_id uuid not null
+--   key text not null
+--   data jsonb not null
+--   updated_at timestamp without time zone default now()
+
+-- public.user_settings
+--   user_id uuid not null
+--   farm_name text
+--   owner_name text
+--   default_species text
+--   tab_visibility jsonb
+--   updated_at timestamp with time zone default now()
+--   farm_logo text
+--   vaccination_protocols jsonb default '[]'::jsonb
+--   animals_view_mode text default 'tile'::text
+

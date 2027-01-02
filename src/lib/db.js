@@ -338,13 +338,6 @@ export async function persistAnimals(userId, animals, { onStaleData, lastLoadedA
 }
 
 export async function logAnimalHistory(userId, animals) {
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - 90);
-  await supabase.from('animal_history')
-    .delete()
-    .eq('user_id', userId)
-    .lt('changed_at', cutoff.toISOString());
-
   if (!animals || animals.length === 0) return;
   const now = new Date().toISOString();
   const rows = animals.map(a => ({

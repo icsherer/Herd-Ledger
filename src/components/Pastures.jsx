@@ -23,6 +23,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
 
   // Feed tracking
   const [logFeedPasture, setLogFeedPasture] = useState(null);
+  const [savingFeed, setSavingFeed] = useState(false);
   const [feedForm, setFeedForm] = useState(() => ({ feedType: FEED_TYPES[0], quantity: "1", cost: "", date: todayLocalISODate(), notes: "", daysLasted: "" }));
   const [editingFeedEntryId, setEditingFeedEntryId] = useState(null);
   const [deleteConfirm, setDeleteConfirm] = useState(null);
@@ -166,6 +167,16 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
   }
 
   async function submitLogFeed() {
+    if (!logFeedPasture || !setPastureFeedLogs || savingFeed) return;
+    setSavingFeed(true);
+    try {
+      await saveFeedEntry();
+    } finally {
+      setSavingFeed(false);
+    }
+  }
+
+  async function saveFeedEntry() {
     if (!logFeedPasture || !setPastureFeedLogs) return;
     const qty = parseInt(feedForm.quantity, 10);
     if (!Number.isFinite(qty) || qty < 1) return;
@@ -594,7 +605,7 @@ export default function Pastures({ animals, setAnimals, pastures, setPastures, p
               <Textarea label="Notes" value={feedForm.notes} onChange={e => setFeedForm(f => ({ ...f, notes: e.target.value }))} placeholder="Optional" rows={2} />
             </div>
             <div style={{ display: "flex", gap: "10px", marginTop: "18px" }}>
-              <Btn onClick={submitLogFeed}>Save</Btn>
+              <Btn onClick={submitLogFeed} disabled={savingFeed}>{savingFeed ? "Saving…" : "Save"}</Btn>
               <Btn variant="secondary" onClick={() => { setLogFeedPasture(null); setEditingFeedEntryId(null); }}>Cancel</Btn>
             </div>
           </Card>

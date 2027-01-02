@@ -4,6 +4,7 @@ import { getAnimalName, fmt, dueDate, dueDateRangeFromSingleDate, progress, fmtD
 import { sanitizeDate, sanitizeBirthDate, todayLocalISODate, localISODateFromDate } from "../lib/dateUtils.js";
 import { Card, Btn, Input, Select, Textarea, SectionTitle, ProgressBar, Badge } from "./ui.jsx";
 import DateInputWithValidation from "./DateInputWithValidation.jsx";
+import { activePregnancyForAnimal, findGestationConflict } from "../lib/breedingSave.js";
 
 const ACTIVE_SORT_OPTIONS = [
   { id: "dueSoonest", label: "Due Soonest" },
@@ -253,6 +254,13 @@ export default function Gestation({ animals, setAnimals, gestations, setGestatio
     }
 
     const { dueDateStart, dueDateEnd } = dueDateRangeFromSingleDate(start, minDays, maxDays);
+    const conflict = findGestationConflict(gestationsList, { animalId: form.animalId, breedingDate: start });
+    if (conflict) {
+      window.alert("This cow already has a breeding on that date. Edit that record instead of adding it again.");
+      return;
+    }
+    const active = activePregnancyForAnimal(gestationsList, form.animalId);
+    if (active && !window.confirm("This cow already has an active pregnancy. Save this newer breeding and let it become the current one?")) return;
     const record = {
       animalId: form.animalId,
       breedingDate: start,
